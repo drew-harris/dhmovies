@@ -93,7 +93,7 @@ jobs:
         if: matrix.suite == 'playback'
         run: make browser-test PHASE=10
       - name: Optimized image and recovery
-        if: matrix.suite == 'release'
+        if: matrix.suite == 'release' && github.event_name == 'push'
         run: make release-test VERSION="$VERSION"
       - name: Export the tested image
         if: matrix.suite == 'release' && github.event_name == 'push'

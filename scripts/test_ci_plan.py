@@ -49,11 +49,13 @@ class Selection(unittest.TestCase):
 
     def test_direct_push_and_pr_never_reuse(self):
         with patch("ci_plan.github") as api:
-            self.assertEqual(self.push(["base"]), ci_plan.FULL)
+            self.assertEqual(self.push(["base"]), ["packages", "playback", "release"])
+            self.assertEqual(ci_plan.suites("pull_request", "tree", [], None, self.repo),
+                             ["packages", "playback"])
             for code in (0, 1, 128):
                 with patch("subprocess.run", return_value=subprocess.CompletedProcess([], code)):
                     result = ci_plan.suites("pull_request", "tree", [], "base", self.repo)
-                    self.assertEqual(result, [] if code == 0 else ["packages", "playback", "release"])
+                    self.assertEqual(result, [] if code == 0 else ["packages", "playback"])
             api.assert_not_called()
 
 

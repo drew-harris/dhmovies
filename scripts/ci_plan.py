@@ -3,7 +3,8 @@ import json
 import os
 import subprocess
 
-FULL = ["packages", "playback", "release"]
+PR_SUITES = ["packages", "playback"]
+FULL = [*PR_SUITES, "release"]
 
 
 def github(path):
@@ -30,20 +31,23 @@ def verified_run(repo, head, tree):
 
 def suites(event, tree, parents, base, repo):
     if event == "pull_request":
-        # README.md and skills are Linux test fixtures. Errors run everything.
+        # README.md and skills are Linux test fixtures. Diff errors run both PR suites.
         if base and subprocess.run([
             "git", "diff", "--quiet", "--no-renames", "--ignore-submodules=none", base, "HEAD", "--", ".",
             ":(exclude,glob)docs/*.md", ":(exclude)PLAN.md", ":(exclude)AGENTS.md",
         ]).returncode == 0:
             return []
-    elif event == "push" and len(parents) == 2:
+        return PR_SUITES
+    if event != "push":
+        raise ValueError(f"Unexpected CI event: {event}")
+    if len(parents) == 2:
         try:
             run = verified_run(repo, parents[1], tree)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
             print("::warning::Unable to verify PR checks. Running all suites.")
         else:
             if run:
-                print(f"Reusing PR run {run} for tree {tree}. Rebuilding and testing the release.")
+                print(f"Reusing PR run {run} for tree {tree}. Building and testing the release.")
                 return ["release"]
     return FULL
 

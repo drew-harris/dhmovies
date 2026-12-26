@@ -118,8 +118,9 @@ Both use disposable stacks. The release build creates a versioned local image.
 
 ## Continuous integration
 
-[CI](.github/workflows/ci.yml) checks the Swarm template, then runs three
-independent jobs on Linux. The final `test` check requires every selected job.
+[CI](.github/workflows/ci.yml) checks the Swarm template on PRs and pushes to
+`main`. PRs run packages and playback in parallel. Only pushes to `main` build
+and test the release image. The final `test` check requires every selected job.
 
 | Job | Commands |
 | --- | --- |
@@ -132,13 +133,12 @@ inputs and source tree. Changes can reuse compiled objects from a previous
 tree. Tests still execute. Compose probes startup every second, then switches
 to the normal health check interval once a service is ready.
 
-PRs changing only `docs/*.md`, `PLAN.md` or `AGENTS.md` skip the three jobs.
+PRs changing only `docs/*.md`, `PLAN.md` or `AGENTS.md` skip both PR jobs.
 New commits and closing a PR cancel unfinished PR work. For a merge commit
 on `main`, CI can reuse the package and playback results of a successful
 same-repository PR run on the second parent that verified the identical Git
 tree. Direct pushes, missing results and lookup failures run all three jobs.
-Every push builds and rehearses its own release image. Publishing never
-downloads an image from a PR.
+Publishing waits for every selected job and uses the image tested on that push.
 
 ## Appbox
 
