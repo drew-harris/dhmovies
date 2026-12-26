@@ -95,6 +95,16 @@ after container recreation. Use the printed `*.localhost` URLs in a browser
 that supports them (e.g. Chrome) to keep session cookies separate across stacks.
 Use `make down` before moving or forgetting a workspace.
 
+`make dev`, `make test`, `make jellyfin-test` and `make release-image`
+queue compiler work across Git worktrees of the same clone. This keeps
+multiple agents from each starting a full set of compiler workers in a
+small Docker VM. Smoke checks, status and already running services can
+continue. The OS releases the lock when the command exits.
+
+On a larger machine, set `DREWH_PARALLEL_BUILDS=1` to queue only within
+the current checkout. Separate clones and direct
+Docker commands do not share the queue.
+
 The engine's SQLite database lives in a project-specific Docker volume at
 `/data/state` so locking works on macOS. The app sees the ignored `.dev/data`
 at `/data`, including `config/config.yaml`, `downloads/` and `libraries/`. This

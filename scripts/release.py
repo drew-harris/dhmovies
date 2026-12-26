@@ -25,4 +25,5 @@ def build(version):
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "build" or os.getuid() == 0:
         raise SystemExit("Run make release-image VERSION=... as the non-root service account.")
-    build(sys.argv[2])
+    with dev.compiler_slot():
+        build(sys.argv[2])

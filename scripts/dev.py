@@ -1,5 +1,7 @@
 """Local development commands, scoped to the current checkout."""
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import http.client
 import json
@@ -37,6 +39,32 @@ def compose(*args, **kwargs):
 def bootstrap():
     # Git worktrees share the superproject but each needs its own submodule checkout.
     run("git", "submodule", "update", "--init", "--", "vendor/btorrent")
+
+
+@contextmanager
+def compiler_lock(path):
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for another Drewh Movies build or test to finish…", file=sys.stderr)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextmanager
+def compiler_slot():
+    """Keep concurrent Make invocations within one clone's compiler budget."""
+    local = Path(run("git", "rev-parse", "--git-dir", capture=True)).resolve()
+    common = Path(run("git", "rev-parse", "--git-common-dir", capture=True)).resolve()
+    # Tests in one checkout always share a writable object store. Use a
+    # distinct filename for the shared lock even in the primary checkout.
+    with compiler_lock(local / "drewh-worktree.lock"):
+        if os.environ.get("DREWH_PARALLEL_BUILDS") == "1":
+            yield
+        else:
+            with compiler_lock(common / "drewh-compiler.lock"):
+                yield
 
 
 def prepare_storage():
@@ -162,7 +190,8 @@ def main(command):
             compose("up", "--wait", "--wait-timeout", "150", "jellyfin")
             Jellyfin(address("jellyfin")).setup(DATA, PROJECT)
             os.environ["JELLYFIN_PUBLIC_URL"] = url("jellyfin")
-            compose("up", "--build", "--wait", "--wait-timeout", "150")
+            with compiler_slot():
+                compose("up", "--build", "--wait", "--wait-timeout", "150")
         except subprocess.CalledProcessError:
             print("Startup failed. Run make logs to inspect this workspace's services.", file=sys.stderr)
             raise
@@ -216,6 +245,12 @@ def main(command):
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        command = sys.argv[1]
+        if command in ("test", "jellyfin-test"):
+            # Hold the slot through both the image build and the test compiler.
+            with compiler_slot():
+                main(command)
+        else:
+            main(command)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
