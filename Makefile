@@ -2,6 +2,10 @@
 dev status logs test smoke down reset jellyfin-test jellyfin-status jellyfin-users jellyfin-libraries:
 	@python3 -B scripts/dev.py $@
 
+.PHONY: test-pkg
+test-pkg:
+	@python3 -B scripts/dev.py test --package "$$PKG"
+
 .PHONY: auth-test
 auth-test:
 	@python3 -B scripts/test_auth.py

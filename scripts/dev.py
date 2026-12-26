@@ -19,6 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / ".dev"
 PROJECT = "drewh-" + hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:12]
 TEST_CACHE = PROJECT + "_blood-tests"
+TEST_OPTIONS = ["-v", f"{TEST_CACHE}:/src/.blood/store-main",
+                "-e", "BLOOD_NO_VERDICT_CACHE=1", "-e", "BLOOD_JOBS=3"]
+TEST_GROUPS = [
+    ["daemon"],
+    ["cli"],
+    ["core", "web", "search", "torrents", "host", "tui", "fetch", "jellyfin", "auth", "library"],
+]
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", "compose.yaml"]
 SERVICES = {"movies": ("Drewh Movies", 47919), "jellyfin": ("Jellyfin", 8096),
             "prowlarr": ("Prowlarr", 9696)}
@@ -141,13 +148,27 @@ def integration(image):
                 "-pix_fmt", "yuv420p", "-c:v", "libx264", directory + "/Probe (2025).mp4")
             run("docker", "run", "--rm", "--network", "container:" + server,
                 "-v", f"{folder}:/test:ro", "-e", "DREWH_TEST_SECRETS=/test",
-                "-e", "BLOOD_NO_VERDICT_CACHE=1", image, "blood", "test", "pkg/jellyfin", "--timeout", "90")
+                 *TEST_OPTIONS, image, "blood", "test", "pkg/jellyfin", "--timeout", "90")
             key = (Path(folder) / "secrets/jellyfin-key").read_text().strip()
             if ([u["Name"] for u in api.request("/Users", token=key)] != ["drew"]
                     or api.request("/Library/VirtualFolders", token=key)):
                 sys.exit("Jellyfin test left users or libraries behind")
         finally:
             run("docker", "rm", "-f", server, capture=True)
+
+
+def test_command(args):
+    if args:
+        if (len(args) != 2 or args[0] != "--package"
+                or not any(args[1] in group for group in TEST_GROUPS)):
+            sys.exit("Use make test-pkg PKG=<name>. Choose from: " +
+                     ", ".join(name for group in TEST_GROUPS for name in group))
+        return ["blood", "test", "pkg/" + args[1]]
+    # Keep the large suites separate to bound peak compiler memory.
+    commands = ["pkg/check.sh"]
+    for group in TEST_GROUPS:
+        commands.append("blood test " + " ".join("pkg/" + name for name in group))
+    return ["sh", "-ec", "\n".join(commands)]
 
 
 def main(command):
@@ -171,6 +192,7 @@ def main(command):
         status()
         print("Sign in as drew with your Jellyfin password.")
     elif command in ("test", "jellyfin-test"):
+        entry = test_command(sys.argv[2:]) if command == "test" else None
         bootstrap()
         run(sys.executable, "-B", "scripts/test_jellyfin.py")
         image = PROJECT + "-tests"
@@ -180,18 +202,12 @@ def main(command):
             DATA.mkdir(mode=0o700, exist_ok=True)
             return integration(image)
         # Permission tests must observe mode 000 even inside the build container.
-        # Bound peak compiler memory when the dev services share a small Docker VM.
-        # Reuse compiled test objects, but never reuse test results.
         run("docker", "run", "--rm", "--cap-drop=DAC_OVERRIDE", "--cap-drop=DAC_READ_SEARCH",
-            "-v", f"{TEST_CACHE}:/src/.blood/store-main",
+            *TEST_OPTIONS,
             "-v", f"{ROOT}/tests/fixtures:/src/tests/fixtures:ro",
             "-v", f"{ROOT}/README.md:/src/README.md:ro",
             "-v", f"{ROOT}/skills:/src/skills:ro",
-            "-e", "BLOOD_NO_VERDICT_CACHE=1", "-e", "BLOOD_JOBS=3", image, "sh", "-ec",
-            "pkg/check.sh\n"
-            "blood test pkg/daemon\n"
-            "blood test pkg/cli\n"
-            "blood test pkg/core pkg/web pkg/search pkg/torrents pkg/host pkg/tui pkg/fetch pkg/jellyfin pkg/auth pkg/library")
+            image, *entry)
     elif command in ("jellyfin-status", "jellyfin-users", "jellyfin-libraries"):
         compose("exec", "-T", "movies", "torrential", "jellyfin", command.split("-")[1])
     elif command == "status":

@@ -25,6 +25,8 @@ Run commands from the current workspace root with Docker running.
 
 Before declaring application changes complete, rebuild with `make dev`, run
 `make smoke` against the running stack, and verify the changed behavior.
+During iteration, `make test-pkg PKG=web` runs just one Linux package
+(replace `web` as needed). Keep the full suite for final regression checks.
 Use `make test` for the Linux regression suite, `make auth-test` for sign-in
 and sessions, and `make jellyfin-test` for Jellyfin API changes. The last two
 use disposable services; `make auth-test` uses the image built by `make dev`.
