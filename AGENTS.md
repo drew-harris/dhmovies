@@ -30,6 +30,10 @@ and sessions, and `make jellyfin-test` for Jellyfin API changes. The last two
 use disposable services; `make auth-test` uses the image built by `make dev`.
 See [README.md](README.md) for prerequisites and additional commands.
 
+In a dedicated worktree without containers, `make dev-check` runs dev,
+smoke and down for a one-off check. If you start a stack for testing,
+run `make down` before removing the worktree. Leave existing stacks alone.
+
 ## Authentication
 
 Jellyfin verifies credentials. Drewh Movies links accounts by Jellyfin ID and

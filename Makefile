@@ -22,3 +22,7 @@ release-image:
 
 release-test: release-image
 	@python3 -B scripts/test_release.py "$(VERSION)"
+
+.PHONY: dev-check
+dev-check:
+	@python3 -B scripts/dev.py dev-check

@@ -9,7 +9,7 @@ members and set [resource limits](docs/auth-testing.md#resource-limits).
 
 ## Local development
 
-Requires Git, Make, Python 3.9+, and Docker with a recent Compose v2+ and BuildKit
+Requires Git, Make, Python 3.9+, Docker Engine 25+, Compose 2.20.2+ and BuildKit
 on macOS or Linux. Start the local Docker engine first. The build installs the
 pinned Blood toolchain and LLVM 20 inside Docker.
 
@@ -59,8 +59,16 @@ See the [manual authentication test guide](docs/auth-testing.md).
 | `make jellyfin-users` | List users, administrator roles and disabled accounts |
 | `make jellyfin-libraries` | List library IDs, names and paths |
 | `make smoke` | Check running services, hardlinks, and read-only Jellyfin access |
+| `make dev-check` | Start, smoke-test and shut down a checkout with no existing containers; keep data and caches |
 | `make down` | Remove the containers and network, keeping data |
 | `make reset CONFIRM=1` | Stop and delete this workspace's state volume and `.dev/`, including downloads |
+
+For a one-off agent check in a dedicated worktree, `make dev-check` runs
+the same dev and smoke steps and calls `make down` even if either fails.
+Use one agent per worktree. If you need a running stack for browser checks,
+use `make dev` and `make smoke` and run `make down` when finished.
+Development health checks run every two seconds during startup and every
+30 seconds once healthy. Release and production settings are separate.
 
 ### Jellyfin connection
 
