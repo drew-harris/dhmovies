@@ -23,7 +23,8 @@ password. If you have changed it, use your current Jellyfin password.
    Jellyfin can lock accounts, and Movies limits login and password requests
    to ten per source address per minute.
 3. Sign in as `drew`. Search for **Big Buck Bunny**. Open **Account** and
-   check for `drew`, **Administrator**, and **This browser**.
+   check for `drew` and **Administrator**. Select **Security** and look for
+   **This browser**.
 4. In browser developer tools, inspect the `drewh_session` cookie. Expect
    `HttpOnly`, `SameSite=Strict`, path `/`, and a 24-hour lifetime. `Secure`
    is set for a configured HTTPS `public_address`. Local HTTP development
@@ -33,11 +34,13 @@ password. If you have changed it, use your current Jellyfin password.
 
 1. Keep the private window open. Sign in from a normal window using the same
    URL. Two normal tabs share a session; normal and private windows do not.
-2. Refresh **Account** in the normal window. Confirm it lists both sessions.
+2. Refresh **Account** in the normal window. Select **Security** and confirm
+   it lists both sessions.
 3. Run `make down`, then `make dev`. Open the newly printed URL in both
    windows. Ports may change. Both sessions should survive.
-4. In the normal window, select **Revoke** beside the other session. Refresh
-   the private window. It should return to sign-in. The normal window stays in.
+4. In the normal window, open **Security** and select **Revoke** beside the
+   other session. Refresh the private window. It should return to sign-in.
+   The normal window stays signed in.
 5. Select **Sign out**, then revisit `/downloads`. Expect the login page.
    Opening `/api/auth/me` while signed out should give HTTP 401.
 
@@ -65,7 +68,8 @@ that an unlinked Jellyfin administrator cannot sign in, changes a throwaway
 password and stops only the temporary Jellyfin. It removes the stack on exit.
 
 To test passwords manually, use a disposable workspace or be ready to save
-your new password. Sign in twice, then open **Account → Change password**.
+your new password. Sign in twice, then open
+**Account → Security → Change password**.
 Try mismatched confirmation first. Submit a matching new password of at least
 12 characters. The current session stays active and the second should return
 to login on refresh. Verify the new password in both Movies and Jellyfin.
@@ -102,9 +106,10 @@ Bob in and checks the downloads page, saved titles and local storage.
 
 ## Account administration
 
-Sign in as `drew` and open **Account → Administration**. Create a member
-with a short, nonempty initial password. The member can use the same
-credentials in Jellyfin and Drewh Movies. Administration stays with `drew`.
+Sign in as `drew` and open **Account → Members → Create member**. Enter a
+username and a short, nonempty initial password. The member can use the same
+credentials in Jellyfin and Drewh Movies. Expand a member's row to manage
+their account. Only administrators see **Members** and **Server**.
 
 If Movies names an account with access to all folders, open the Jellyfin
 dashboard, edit that user's library access and select only the intended
@@ -154,7 +159,7 @@ Use **Library** to remove a movie. To replace it, download the replacement
 first. When both entries are available, select the one to keep beside the
 old release and click **Replace**. Confirm the titles before proceeding.
 An administrator can preview the impact of deleting an account under
-**Account → Administration → Preview deletion**.
+**Account → Members**. Expand the member's row and select **Preview deletion**.
 
 When a user removes a movie, the worker unlinks only that user's recorded
 files whose identities still match. It removes the empty movie folder and
@@ -174,10 +179,12 @@ disposable stack uses a five-second retention period.
 
 ## Resource limits
 
-Open **Account** for library usage. The administrator can refresh activity,
-inspect failed imports, change a member's quota, or disable new library
-downloads. **Use server defaults** clears both overrides. Lowering a quota
-keeps existing files. Pending requests count immediately. Each user pays
+Open **Account → Overview** for library usage and download permissions.
+Administrators can refresh activity and inspect failed imports under **Server**.
+Under **Members**, expand a member's row and open **Download limits** to change
+their quota or disable new library downloads. **Use server defaults** clears
+both overrides. Lowering a quota keeps existing files. Pending requests
+count immediately. Each user pays
 for each selected file once, including subtitles. The server measures
 imported files by device and inode; the free-space figure includes the
 entire filesystem, including unimported files and the playback cache.

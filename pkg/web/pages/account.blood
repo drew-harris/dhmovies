@@ -4,7 +4,11 @@ namespace web
 @derive(Copy, Eq)
 pub enum AccountAction { Login, Logout, Sessions, Manage }
 
+@derive(Copy, Eq)
+pub enum AccountTab { Overview, Security, Members, Server }
+
 pub enum AccountMsg {
+    Select(AccountTab), TabKey(u64),
     SignIn, SignOut, Change, Revoke(str),
     Sessions, Usage, Members,
     Refresh, Preview(str), Previewed,
@@ -13,11 +17,13 @@ pub enum AccountMsg {
 }
 
 pub struct AccountPage {
+    tab: AccountTab = .Overview
     sessions: Vec<web.api.BrowserSession> = []
     usage: Option<web.api.Usage> = .None
     resources: Option<web.api.Resources> = .None
     directory: Option<web.api.Directory> = .None
     busy: bool = false
+    status_tab: Option<AccountTab> = .None
     status: str = ""
     failed: bool = false
 }
@@ -58,6 +64,7 @@ fn App.account_action(mut a: App, m: AccountMsg, ev: web.js.Val) needs { Page } 
     if a.account.busy { return }
     a.account.failed = false
     a.account.status = ""
+    a.account.status_tab = .Some(a.account.tab)
     let form = ev.get("currentTarget")
     let w = web.wire.Writer.new()
     match m {
@@ -118,6 +125,8 @@ fn App.account_action(mut a: App, m: AccountMsg, ev: web.js.Val) needs { Page } 
 
 fn App.account_heard(mut a: App, move m: AccountMsg, ev: web.js.Val, reply: web.api.Reply) needs { Page } {
     match m {
+        .Select(tab) => a.account.tab = tab,
+        .TabKey(index) => a.account.tab_key(index, ev),
         .Sessions => match (try reply.read<Vec<web.api.BrowserSession>>()) {
             .Ok(rows) => a.account.sessions = rows,
             .Err(e) => a.account.problem(e.message),
@@ -211,7 +220,8 @@ fn account_button(label: str, move m: AccountMsg, busy: bool) -> web.dom.Node ne
 }
 
 fn account_status(p: AccountPage) -> web.dom.Node needs { Page } {
-    el("p", if p.failed { "text-sm text-error" } else { "text-sm text-action" }, [set("id", "status"), set("role", "status")], [txt(p.status)])
+    let visible = match p.status_tab { .Some(tab) => tab == p.tab, .None => true }
+    el("p", if p.failed { "text-sm text-error" } else { "text-sm text-action" }, [set("id", "status"), set("role", "status")], [txt(if visible { p.status } else { "" })])
 }
 
 fn login_view(a: App) -> web.dom.Node needs { Page } {
@@ -237,31 +247,53 @@ fn session_row(s: web.api.BrowserSession, busy: bool) -> web.dom.Node needs { Pa
 }
 
 fn usage_text(u: web.api.Usage) -> str {
-    let extra = if u.downloads { "" } else { " · Library downloads disabled" }
-    "${web.format.bytes(u.logical.to_f64())} of ${web.format.bytes(u.quota.to_f64())} used, including pending downloads$extra"
+    "${web.format.bytes(u.logical.to_f64())} of ${web.format.bytes(u.quota.to_f64())} used"
 }
 
 fn account_heading(title: str) -> web.dom.Node needs { Page } { say("h2", "pt-6 text-base font-medium text-ink", title) }
 
-fn account_view(a: App) -> web.dom.Node needs { Page } {
-    let p = a.account
-    let rows: Vec<web.dom.Node> = [session_row(s, p.busy) for s in p.sessions]
-    collection_page(a, .Account, [
-        div("flex items-center justify-between gap-4", [
-            div("min-w-0", [
-                say("h1", "wrap-anywhere text-lg font-medium text-ink", web.js.GLOBAL.get("drewhUsername").to_text()),
-                say("p", "text-sm text-soft", if administrator() { "Administrator" } else { "Member" }),
-            ]),
-            account_button("Sign out", .SignOut, p.busy).with(set("id", "logout")),
-        ]),
+fn account_tabs() -> Vec<AccountTab> needs { Page } {
+    if administrator() { [.Overview, .Security, .Members, .Server] } else { [.Overview, .Security] }
+}
+
+fn AccountTab.label(tab: AccountTab) -> str {
+    match tab { .Overview => "Overview", .Security => "Security", .Members => "Members", .Server => "Server" }
+}
+
+fn AccountPage.tab_key(mut p: AccountPage, index: u64, ev: web.js.Val) needs { Page } {
+    for held in ["metaKey", "ctrlKey", "altKey", "shiftKey"] { if ev.get(held).truthy() { return } }
+    let tabs = account_tabs()
+    let n = tabs.len()
+    let next = match ev.get("key").to_text() {
+        "ArrowLeft" => (index + n - 1) % n,
+        "ArrowRight" => (index + 1) % n,
+        "Home" => 0,
+        "End" => n - 1,
+        _ => return,
+    }
+    let _ = ev.call("preventDefault", [])
+    p.tab = tabs[next]
+    let _ = web.js.find("#tab-${p.tab.label()}").call("focus", [])
+}
+
+fn overview_view(p: AccountPage) -> web.dom.Node needs { Page } {
+    let u = match p.usage {
+        .Some(u) => u,
+        .None => return say("p", "pt-6 text-sm text-soft", if p.failed { "Storage usage unavailable." } else { "Loading usage…" }),
+    }
+    div("flex flex-col gap-2", [
         account_heading("Library storage"),
-        if p.usage is .Some(u) {
-            div("flex flex-col gap-1", [
-                el("p", "text-sm text-soft", [set("id", "usage"), set("aria-live", "polite")], [txt(usage_text(u))]),
-                el("meter", "w-full", [set("min", "0"), set("max", if u.quota == 0 { "1" } else { "${u.quota}" }),
-                    set("value", if u.quota == 0 { "1" } else { "${u.logical}" }), set("aria-label", "Quota used")], []),
-            ])
-        } else { none() },
+        el("p", "text-sm text-soft", [set("id", "usage"), set("aria-live", "polite")], [txt("${usage_text(u)}, including pending downloads")]),
+        el("meter", "w-full accent-action", [set("min", "0"), set("max", if u.quota == 0 { "1" } else { "${u.quota}" }),
+            set("value", if u.quota == 0 { "1" } else { "${u.logical}" }), set("aria-label", "Quota used")], []),
+        account_heading("Library downloads"),
+        say("p", "text-sm text-soft", if u.downloads { "Enabled" } else { "Disabled" }),
+    ])
+}
+
+fn security_view(p: AccountPage) -> web.dom.Node needs { Page } {
+    let rows: Vec<web.dom.Node> = [session_row(s, p.busy) for s in p.sessions]
+    div("flex flex-col gap-2", [
         account_heading("Signed-in sessions"),
         say("p", "text-sm text-soft", "Sessions expire 24 hours after sign-in."),
         el("ul", "divide-y divide-white/8", [set("id", "sessions")], rows),
@@ -272,7 +304,47 @@ fn account_view(a: App) -> web.dom.Node needs { Page } {
             account_input("New password", "next", "new-password", true),
             account_input("Confirm new password", "confirm", "new-password", true),
         ], "Change password", p.busy),
-        if administrator() { admin_view(p) } else { none() },
+    ])
+}
+
+fn account_view(a: App) -> web.dom.Node needs { Page } {
+    let p = a.account
+    let tabs = account_tabs()
+    let buttons: Vec<web.dom.Node> = []
+    let panels: Vec<web.dom.Node> = []
+    // Keep the panels mounted so changing tabs preserves form inputs and open disclosures.
+    for i in 0..tabs.len() {
+        let tab = tabs[i]
+        let label = tab.label()
+        let active = tab == p.tab
+        buttons.push(press("min-h-11 border-b-2 border-transparent text-sm font-medium text-soft hover:text-ink aria-selected:border-action aria-selected:text-ink",
+            .Account(.Select(tab)), [
+                set("role", "tab"), set("id", "tab-$label"), set("aria-controls", "panel-$label"),
+                set("aria-selected", word(active)), set("tabindex", if active { "0" } else { "-1" }),
+                on("keydown", .Account(.TabKey(i))),
+            ], [txt(label)]))
+        panels.push(el("section", "", [
+            set("role", "tabpanel"), set("id", "panel-$label"), set("aria-labelledby", "tab-$label"),
+            set("tabindex", "0"), flag("hidden", !active),
+        ], [match tab {
+            .Overview => overview_view(p),
+            .Security => security_view(p),
+            .Members => members_view(p),
+            .Server => server_view(p),
+        }]))
+    }
+    collection_page(a, .Account, [
+        div("flex items-center justify-between gap-4", [
+            div("min-w-0", [
+                say("h1", "wrap-anywhere text-lg font-medium text-ink", web.js.GLOBAL.get("drewhUsername").to_text()),
+                say("p", "text-sm text-soft", if administrator() { "Administrator" } else { "Member" }),
+            ]),
+            account_button("Sign out", .SignOut, p.busy).with(set("id", "logout")),
+        ]),
+        el("div", "mt-3 flex flex-wrap justify-between gap-x-2 border-b border-rule sm:justify-start sm:gap-x-7", [
+            set("role", "tablist"), set("aria-label", "Account"),
+        ], buttons),
         account_status(p),
+        div("", panels),
     ])
 }
