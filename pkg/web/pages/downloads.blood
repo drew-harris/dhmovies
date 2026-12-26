@@ -152,10 +152,9 @@ fn deed(busy: bool, words: [u8], title: [u8], move message: DownloadsMsg) -> web
 }
 
 /// The `i`th download, drawn again when it or what its row remembers changed.
-fn download_part(a: App, i: u64) -> web.dom.Node needs { Page } {
-    let row = a.downloads.rows[i]
+fn download_part(a: App, i: u64, id: str) -> web.dom.Node needs { Page } {
     let looks = a.turn + a.pictures.turn
-    part("li", row.id.hex(), .Download { i }, a.jobs.turns[i], looks)
+    part("li", id, .Download { i }, a.jobs.turns[i], looks)
 }
 
 pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
@@ -220,21 +219,45 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
     ])
 }
 
+fn download_list(rows: [web.dom.Node]) -> web.dom.Node needs { Page } {
+    el("ul", "divide-y divide-white/8", [set("role", "list")], rows)
+}
+
 fn downloads_view(a: App) -> web.dom.Node needs { Page } {
+    // Only personal requests identify an admin's own jobs. Keep shared jobs in that list once.
+    let admin = administrator()
+    let loading = admin && !a.library.loaded && a.library.read_error.is_empty()
+    let grouped = admin && a.library.loaded
+    let mine: Vec<web.dom.Node> = []
+    let others: Vec<web.dom.Node> = []
+    if !loading {
+        for i in 0..a.jobs.all.len() {
+            let id = a.jobs.all[i].id.hex()
+            let row = download_part(a, i, id)
+            if grouped && !a.library.rows.any({ r => r.id == id }) { others.push(row) } else { mine.push(row) }
+        }
+    }
     collection_page(a, .Downloads, [
-        say("h1", "text-lg font-medium text-ink", "Downloads"),
+        say("h1", "text-lg font-medium text-ink", if grouped || loading { "My downloads" } else { "Downloads" }),
         match a.downloads.problem { .Some(error) => complaint(error, "text-sm text-pretty text-error"), .None => none() },
         match a.downloads.notice { .Some(said) => el("p", "text-sm text-pretty text-pencil", [set("role", "status")], [txt(said)]), .None => none() },
         library_status(a.library),
-        if a.jobs.all.is_empty() {
-            say("p", "max-w-[60ch] pt-4 text-base text-pretty text-pencil sm:text-sm", if a.jobs.link == Link.Connecting {
+        if mine.is_empty() {
+            say("p", "max-w-[60ch] pt-4 text-base text-pretty text-pencil sm:text-sm", if a.jobs.all.is_empty() && a.jobs.link == Link.Connecting {
                 "Connecting to the torrential engine."
+            } else if loading {
+                "Loading your downloads…"
+            } else if grouped {
+                "You have no downloads yet."
             } else {
                 "Nothing has been downloaded yet. What you watch shows up here."
             })
-        } else {
-            let rows = [download_part(a, i) for i in 0..a.jobs.all.len()]
-            el("ul", "divide-y divide-white/8", [set("role", "list")], rows)
+        } else { download_list(mine) },
+        if others.is_empty() { none() } else {
+            box("details", "border-t border-white/8", [
+                say("summary", "cursor-pointer py-4 text-base font-medium text-ink", "Other downloads (${others.len()})"),
+                download_list(others),
+            ])
         },
     ])
 }
