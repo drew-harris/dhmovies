@@ -63,3 +63,38 @@ pub fn Client.movie(c: Client, user: str, library: str, path: str) -> Option<str
         start += found.items.len()
     }
 }
+
+@derive(core.Wire)
+struct Source { @core.Wire(rename: "Path") path: str }
+
+@derive(core.Wire)
+struct Movie {
+    @core.Wire(rename: "Id") id: str
+    @core.Wire(rename: "Type") kind: str
+    @core.Wire(rename: "Path") path: str
+    @core.Wire(rename: "MediaSources") sources: Vec<Source>
+    @core.Wire(rename: "PartCount") parts: u64 = 1
+}
+
+@derive(core.Wire)
+struct Movies { @core.Wire(rename: "Items") items: Vec<Movie> }
+
+fn Movie.matches(m: Movie, item: str, path: str) -> bool {
+    m.id == item && m.kind == "Movie" && m.path == path && m.parts == 1 &&
+        m.sources.len() == 1 && m.sources[0].path == path
+}
+
+/// DELETE can remove an entire directory. Only use it after the caller has
+/// removed that directory and Jellyfin still identifies just the expected file.
+/// A false result asks the caller to use a library scan instead.
+pub fn Client.remove_movie(c: Client, item: str, path: str) -> bool needs { Network } fails { core.Error } {
+    let key = id(item)?
+    let query = "/Items?ids=$key&recursive=true&fields=Path,MediaSources"
+    let found = decode<Movies>(c.admin("GET",query,"")?)?
+    if found.items.is_empty() { return true }
+    if found.items.len() != 1 || !found.items[0].matches(key,path) { return false }
+    try { let _ = c.admin("DELETE","/Items/$key","")? } catch {
+        e => if e.code != core.ErrorCode.NotFound { fail e }
+    }
+    true
+}

@@ -27,6 +27,23 @@ test "Jellyfin errors omit credentials and untrusted response bodies" {
     }
 }
 
+test "only a single source matching the removed movie is eligible for deletion" {
+    let path = "/media/alice/movies/Probe/Probe.mp4"
+    let movie = Movie { id: "one", kind: "Movie", path: path.clone(), sources: [Source { path: path.clone() }] }
+    assert movie.matches("one",path)
+    assert !movie.matches("two",path)
+    assert !movie.matches("one","/media/bob/movies/Probe/Probe.mp4")
+    movie.parts = 2
+    assert !movie.matches("one",path)
+    movie.parts = 1
+    movie.sources.push(Source { path: "other.mp4" })
+    assert !movie.matches("one",path)
+    movie.sources = [Source { path: "other.mp4" }]
+    assert !movie.matches("one",path)
+    movie.sources = []
+    assert !movie.matches("one",path)
+}
+
 test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
     provide { std.sys.Host } {
         let folder = std.sys.Env.var("DREWH_TEST_SECRETS") ?? return
@@ -67,6 +84,13 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
             .Ok(items) => { assert items.is_empty() }
             .Err(e) => { assert e.message == "Jellyfin returned HTTP 401" }
         }
+        // Only this disposable server gives Jellyfin write access to its generated fixture.
+        let movie = c.movie(a.id,library,file)? ?? fail malformed()
+        assert !c.remove_movie(movie,"/media/wrong.mp4")?
+        assert c.movie(a.id,library,file)? == .Some(movie.clone())
+        assert c.remove_movie(movie,file)?
+        assert c.movie(a.id,library,file)?.is_none()
+        assert c.remove_movie(movie,file)?
         let _ = c.views(bob)?
         let changed = random_hex()?
         c.change_password(alice, pass, changed)?
