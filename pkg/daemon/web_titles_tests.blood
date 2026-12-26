@@ -89,11 +89,16 @@ fn gone_from_the_engine(ctx: Ctx, id: core.TorrentId) needs { std.sys.Clock } {
     }
 }
 
+// The fourth file list is requested while the third source still has its whole
+// first-byte wait ahead of it. Leave time for the fourth source after that wait.
+const WEB_FALLBACK_TIMING: daemon.titles.Timing = daemon.titles.Timing { file_list: 2 * SECOND, ..TIMING }
+
 fn web_plays(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.Shared<daemon.fake.Search>) needs { Served } fails { core.Error } {
     let night = of_night(swarm)
     let lines = web_play(ctx, NIGHT_ASK)
+    let no_list = "{\"reason\":\"no_file_list\",\"waited_s\":2,\"text\":\"no peer sent its file list in 2s\"}"
     alike([line_text(l) for l in lines], [
-        "resolved tt0063350 Night of the Living Dead", "searched 4", "trying 1 of 4 Night.of.the.Living.Dead.1968.720p.BluRay.x264", "check file_list", "skipped a1a1a1 $NO_LIST",
+        "resolved tt0063350 Night of the Living Dead", "searched 4", "trying 1 of 4 Night.of.the.Living.Dead.1968.720p.BluRay.x264", "check file_list", "skipped a1a1a1 $no_list",
         "trying 2 of 4 Night.of.the.Living.Dead.1968.DVD9", "check file_list", "skipped a2a2a2 $NOT_VIDEO", "trying 3 of 4 Night.of.the.Living.Dead.1968.1080p.WEB.x264", "check file_list",
         "check start", "check first_bytes", "skipped a3a3a3 $NO_BYTES", "trying 4 of 4 night_of_the_living_dead", "check file_list", "check start", "check first_bytes",
         "playing tt0063350 a4a4a4 file 0 at null",
@@ -114,7 +119,7 @@ fn web_plays(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.Share
 test "title web: a title plays from the first of its sources that starts, and the rest are cleaned up" {
     provide { std.sys.Host, std.os.Libc, host.NetworkCalls, assets.Carried, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake, Nowhere, NoWeb, daemon.fake.Films(true), NoSubtitles } {
         searching(night_search(), { made_up => provide { Disk.Fake(plenty()), daemon.fake.Scripts(made_up) } {
-            rigged(GI, { root, swarm => serve(root, Setting {}, swarm, Exposure {}, { r, ctx => went(try { web_plays(r, ctx, swarm, made_up)? }) })? })?
+            rigged(GI, { root, swarm => serve(root, Setting { timing: WEB_FALLBACK_TIMING }, swarm, Exposure {}, { r, ctx => went(try { web_plays(r, ctx, swarm, made_up)? }) })? })?
         } })?
     }
 }
@@ -122,7 +127,12 @@ test "title web: a title plays from the first of its sources that starts, and th
 fn web_gone_before(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.Shared<daemon.fake.Search>) needs { Served } fails { core.Error } {
     let night = of_night(swarm)
     let outcome = daemon.titles.play(ctx, title_ask("tt0063350")?, { _ => {} })
-    let _ = ctx.remove([hexed(night[3])], false)?
+    let id = hexed(night[3])
+    match outcome {
+        .Played(p) => alike([p.job.hex()], [id.clone()]),
+        .Failed { .. } => alike(["$outcome"], ["playing $id"]),
+    }
+    let _ = ctx.remove([id], false)?
     let line = daemon.web.said_last(ctx, outcome)
     alike([part(line, "type")], ["\"failed\""])
     alike(each_part(line, "tried", "reason.reason"), ["\"no_file_list\"", "\"no_video\"", "\"no_data\""])
@@ -133,7 +143,7 @@ fn web_gone_before(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync
 test "title web: a play whose download goes before its video is served fails with the sources it tried" {
     provide { std.sys.Host, std.os.Libc, host.NetworkCalls, assets.Carried, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake, Nowhere, NoWeb, daemon.fake.Films(true), NoSubtitles } {
         searching(night_search(), { made_up => provide { Disk.Fake(plenty()), daemon.fake.Scripts(made_up) } {
-            rigged(GI, { root, swarm => serve(root, Setting {}, swarm, Exposure {}, { r, ctx => went(try { web_gone_before(r, ctx, swarm, made_up)? }) })? })?
+            rigged(GI, { root, swarm => serve(root, Setting { timing: WEB_FALLBACK_TIMING }, swarm, Exposure {}, { r, ctx => went(try { web_gone_before(r, ctx, swarm, made_up)? }) })? })?
         } })?
     }
 }
