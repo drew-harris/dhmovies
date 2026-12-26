@@ -41,6 +41,7 @@ pub enum Outcome { Played(Played), Failed { error: core.Error, tried: Vec<core.T
 /// The source a title plays from, and the sources tried before it.
 @derive(Eq, Show)
 pub struct Played {
+    pub card: core.TitleCard
     /// The film's name and year, or the series' name and the episode.
     pub name: str
     pub video: core.VideoRef
@@ -300,7 +301,7 @@ fn Walk.try_source(mut w: Walk, ctx: daemon.Ctx, a: Trying, release: core.Releas
             match (try ctx.played(job.id)) { .Ok(_) => {}, .Err(e) => { ctx.give_up(hold); fail e } }
             let video = a.title.video.clone()
             .Some(Played {
-                name: a.title.name(), release: release.clone(), job: job.id, file, resume_at: resume_from(ctx, video, a.ask.viewer), hears: hears(a.title, ctx.for_viewer(a.ask.viewer)), tried: w.tried.clone(), video,
+                card: a.title.details.card.clone(), name: a.title.name(), release: release.clone(), job: job.id, file, resume_at: resume_from(ctx, video, a.ask.viewer), hears: hears(a.title, ctx.for_viewer(a.ask.viewer)), tried: w.tried.clone(), video,
             })
         }
         .Err(reason) => {
@@ -346,7 +347,7 @@ fn test_source(ctx: daemon.Ctx, a: Trying, release: core.Release, asked: u64, ho
     for s in playable.subtitles { files.push(s) }
     let play = daemon.PlayCommand {
         viewer: a.ask.viewer.clone(), source, to: a.ask.to.clone(), files, setup_max_size: ctx.for_viewer(a.ask.viewer).max_size,
-        title: .Some(daemon.TitlePlay { link: core.TitleLink { title: a.title.video.title.clone(), span, release: .Some(release.id) }, hold }),
+        title: .Some(daemon.TitlePlay { card: .Some(a.title.details.card.clone()), link: core.TitleLink { title: a.title.video.title.clone(), span, release: .Some(release.id) }, hold }),
         finish: if a.ask.library { .Library } else if a.ask.both { .Both } else { match a.ask.to { .Plays => .Stream, .Folder(_) => .Keep } },
     }
     let job = match (try ctx.start(play)) {

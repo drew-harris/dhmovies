@@ -351,6 +351,9 @@ accounts can then play it, and the video occupies disk space only once.
 media. See [removal and recovery](docs/auth-testing.md#removal-and-recovery)
 for the retention period and the handling of files that have changed identity.
 
+- [x] [Show movie titles and posters in Library and Downloads](docs/movie-downloads.md)
+      while keeping individual releases and file controls accessible.
+
 **Acceptance:** For a shared 10 GB movie, deleting Alice's library entry leaves
 Bob's copy playable. After Bob removes his entry and seeding requirements are
 met, cleanup releases the space. Interrupting cleanup and restarting is safe.

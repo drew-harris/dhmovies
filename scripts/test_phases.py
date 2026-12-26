@@ -1,4 +1,5 @@
 """End-to-end acceptance checks. All accounts and media live in a disposable stack."""
+import base64
 import http.client
 import json
 import os
@@ -23,7 +24,16 @@ class Stack:
         self.tv = compose("port", "jellyfin", "8096", capture=True)
         self.jf = Jellyfin(self.tv)
         config = data / "data/config/config.yaml"
-        config.write_text(config.read_text().replace("jellyfin:\n", f"jellyfin:\n  public_url: http://{self.tv}\n"))
+        config.write_text(config.read_text().replace("jellyfin:\n", f"jellyfin:\n  public_url: http://{self.tv}\n")
+                          + "catalog:\n  online: false\n")
+        catalog = data / "data/cache/catalog"
+        for folder in ("titles", "pictures"):
+            (catalog / folder).mkdir(parents=True)
+        for title, name in [("tt9999902", "Orchard Test"), ("tt9999903", "Another Orchard")]:
+            meta = {"id": title, "type": "movie", "name": name, "year": 2025}
+            (catalog / "titles" / (title + ".json")).write_text(json.dumps({"meta": meta}))
+        (catalog / "pictures/tt9999902.poster").write_bytes(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ9sAAAAASUVORK5CYII="))
         self.jf.setup(data, "test")
         self.key = (data / "secrets/jellyfin-key").read_text().strip()
         self.password = (data / "jellyfin-admin-password").read_text().strip()
@@ -60,6 +70,8 @@ print('kept',c.execute('select by_hand from plays').fetchall())
             assert response.status == status, (path, response.status, status, raw[:200] if response.status >= 400 else "")
             if path == "/api/auth/login" and status == 200:
                 return response.getheader("Set-Cookie").split(";")[0]
+            if path == "/api/title/play":
+                return json.loads(raw.splitlines()[-1])
             if path == "/api/search":
                 return json.loads(raw.splitlines()[-1])["result"]["releases"]
             return json.loads(raw) if raw else None
@@ -206,6 +218,64 @@ def accounts(stack, browser):
     return alice, bob
 
 
+def movie_rows(stack, browser, alice, bob, one, extra):
+    job = one["id"]
+    item = {"id": job, "file": extra, "title": "tt9999903"}
+    stack.call("/api/requests/match", item, bob, 404)
+    page = browser.new_page(base_url="http://" + stack.address)
+    key, value = alice.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    # The offline fixture has title details but no search provider.
+    page.route("**/api/titles?*", lambda route: route.fulfill(json={
+        "titles": [{"id": item["title"], "name": "Another Orchard", "year": 2025, "kind": "film"}]}))
+    page.goto("/library")
+    row = page.locator(f'[data-file="{job}/{extra}"]')
+    row.get_by_role("button", name="Source").click()
+    row.get_by_role("button", name="Match movie").click()
+    row.get_by_role("button", name="Search", exact=True).click()
+    row.get_by_role("button", name="Another Orchard").click()
+    expect(row.get_by_text("Another Orchard (2025)", exact=True)).to_be_visible()
+    assert not stack.call("/api/requests", cookie=bob)[0]["matched"]
+    for path in ("/library", "/downloads"):
+        page.goto(path)
+        expect(row.get_by_text("Another Orchard (2025)", exact=True)).to_be_visible()
+        expect(row.get_by_role("link", name="Watch", exact=True)).to_have_attribute("href", f"/watch/{job}?file={extra}")
+        row.get_by_role("button", name="Source").click()
+        expect(row.get_by_text(job, exact=True)).to_be_visible()
+        for width in (320, 1280):
+            page.set_viewport_size({"width": width, "height": 800})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (path, width)
+        if path == "/downloads":
+            expect(page.locator("movie-files article")).to_have_count(2)
+            expect(page.get_by_role("button", name="Remove download")).to_have_count(1)
+            row.get_by_role("button", name="Clear match").click()
+            expect(row.get_by_role("button", name="Match movie")).to_be_visible()
+    page.close()
+
+    # Pin a real release through the film page while the other account keeps
+    # the same job as a raw torrent. Re-request it with automatic selection.
+    page = browser.new_page(base_url="http://" + stack.address)
+    key, value = bob.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    page.goto("/title/tt9999902?sources=tt9999902")
+    page.get_by_role("link", name="Download this source").first.click(timeout=15000)
+    assert "source=" in page.url
+    expect(page.locator("#selection")).to_contain_text("Orchard Test (2025)")
+    page.click("#keep")
+    expect(page.locator("#request")).to_be_hidden(timeout=30000)
+    for path in ("/library", "/downloads"):
+        page.goto(path)
+        poster = page.locator('[data-file] img')
+        expect(poster).to_be_visible()
+        page.wait_for_function("document.querySelector('[data-file] img')?.naturalWidth === 1")
+        expect(page.get_by_text("Orchard Test (2025)", exact=True).first).to_be_visible()
+    page.close()
+    played = stack.call("/api/title/play", {"video":"tt9999902", "intent":"both"}, bob)
+    assert played["play"]["id"] == job
+    assert not any(r.get("card") for r in stack.call("/api/requests", cookie=alice))
+    print("Passed: per-file source controls, private matching, pinned and automatic downloads, posters and mobile layout")
+
+
 def download(stack, browser, passwords, phase):
     alice = stack.login("alice", passwords[0])
     bob = stack.login("bob", passwords[1])
@@ -238,6 +308,7 @@ def download(stack, browser, passwords, phase):
     extra = 2 if one["file"] == 0 else 0
     stack.call("/api/play", {"ref": release, "file": extra, "intent": "both"}, alice)
     assert len(stack.call("/api/requests", cookie=alice)) == 2
+    movie_rows(stack, browser, alice, bob, one, extra)
     stack.call("/api/requests/cancel", {"id": job, "file": extra}, alice)
     assert len(stack.call("/api/requests", cookie=alice)) == 1
     assert len(stack.call("/api/jobs")["jobs"]) == 1
@@ -245,6 +316,8 @@ def download(stack, browser, passwords, phase):
     for who in (alice, bob):
         row, = stack.call("/api/requests", cookie=who)
         assert row["intent"] == "library" and row["id"] == job
+        if who == bob:
+            assert row["card"]["id"] == "tt9999902" and row["card"]["name"] == "Orchard Test"
     if phase >= 7:
         stack.call("/api/requests/cancel", {"id": job, "file": one["file"]}, bob)
         assert not list((stack.data / "data/libraries").rglob("*.mp4"))
@@ -355,10 +428,30 @@ def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
     page = browser.new_page(base_url="http://" + stack.address)
     key, value = alice.split("=", 1)
     page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    # Same displayed title, two separate copies and two exact file links.
+    copies = stack.call("/api/requests", cookie=alice)
+    for entry in copies:
+        stack.call("/api/requests/match", {"id": entry["id"], "file": entry["file"], "title": "tt9999902"}, alice)
+    page.goto("/downloads")
+    expect(page.get_by_role("link", name="Save to this device")).to_have_count(2)
+    for entry in copies:
+        path = f'{entry["id"]}/{entry["file"]}'
+        row = page.locator(f'[data-file="{path}"]')
+        save = row.get_by_role("link", name="Save to this device")
+        expect(save).to_have_attribute("download", entry["name"].split("/")[-1])
+        assert save.get_attribute("href").startswith("/" + path + "/")
+        expect(row.get_by_text("Orchard Test (2025)", exact=True).first).to_be_visible()
     page.goto("/library")
-    row = page.locator("#library li").filter(has_text=video.name).filter(
-        has=page.locator("div a").filter(has_text=video.name))
-    row.locator("select").select_option(index=1)
+    row = page.locator(f'#library [data-file="{movie["id"]}/{movie["file"]}"]')
+    row.get_by_role("button", name="Source").click()
+    choice = row.locator("select")
+    choice.select_option(index=1)
+    choice.focus()
+    selected = choice.input_value()
+    with page.expect_response("**/api/requests", timeout=10000):
+        pass
+    expect(choice).to_be_focused()
+    expect(choice).to_have_value(selected)
     page.once("dialog", lambda dialog: dialog.accept())
     row.get_by_role("button", name="Replace").click()
     expect(page.locator("#library li")).to_have_count(1)

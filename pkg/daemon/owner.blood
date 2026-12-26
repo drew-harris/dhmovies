@@ -850,8 +850,9 @@ fn Owner.play(mut o: Owner, p: PlayCommand) -> (core.Job, Metainfo) needs { host
         },
     }
     if p.viewer is .Some(who) {
-        let title = match p.title { .Some(t) => t.link.title.text(), .None => match o.jobs[o.index(id)].record.title { .Some(t) => t.link.title.text(), .None => "" } }
-        o.store.enqueue(who,id,files,title,p.finish)?
+        // A shared job's first title can describe a different file.
+        let card: Option<core.TitleCard> = match p.title { .Some(t) => t.card.clone(), .None => .None }
+        o.store.enqueue(who,id,files,card,p.finish)?
     }
     o.pressed_play(id, p.finish)?
     match p.title {

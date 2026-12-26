@@ -394,6 +394,8 @@ fn parts(plan: Plan, signals: std.sys.SignalWatcher, ctx: Ctx, conns: Connection
         let _: Option<()> = try up.recv()
         let importing = fork { daemon.devices.imports(ctx,plan.paths.plays(),plan.env) }
         defer importing.cancel()
+        let cards = fork { daemon.devices.recover_cards(ctx) }
+        defer cards.cancel()
         let web = fork { serve_first(ctx, doors) }
         let naming = fork { ctx.devices.learn_names() }
         defer naming.cancel()

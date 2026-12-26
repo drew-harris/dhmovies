@@ -70,7 +70,8 @@ fn App.downloads_settle(mut a: App) needs { Page } {
     for i in 0..a.jobs.all.len() {
         let of = a.jobs.all[i].id
         a.downloads.place(i, of)
-        let saves = a.jobs.all[i].status is .Done { .. } && !a.downloads.rows[i].asking
+        // Personal saves come from per-file requests, never the largest file of a pack.
+        let saves = web.js.GLOBAL.get("drewhRole").to_text() != "user" && a.jobs.all[i].status is .Done { .. } && !a.downloads.rows[i].asking
         if saves && !a.downloads.rows[i].listed {
             let id = of.hex()
             a.downloads.rows[i].listed = true
@@ -174,10 +175,10 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
         let failed = job.status is .Error { .. }
         let file_name = match row.file { .Some(f) => web.release.file_name(f.path), .None => "" }
         [
-            link(web.route.watch(id, .None), button_class(.Secondary, .Medium), [], [txt("Watch")]),
+            link(web.route.watch(id, .None), button_class(.Secondary, .Medium), [set("data-job-fallback","")], [txt("Watch")]),
             // A plain download of a finished film under its own name, which the browser can resume when the connection drops.
             match row.file {
-                .Some(f) => el("a", button_class(.Quiet, .Medium), [set("href", web.release.file_url(id, f)), set("download", file_name), set("title", web.text.glue(["Downloads ", file_name, " to this device."]))], [txt("Save to this device")]),
+                .Some(f) => el("a", button_class(.Quiet, .Medium), [set("data-job-fallback",""), set("href", web.release.file_url(id, f)), set("download", file_name), set("title", web.text.glue(["Downloads ", file_name, " to this device."]))], [txt("Save to this device")]),
                 .None => none(),
             },
             if personal || done { none() } else if failed || job.status is .Paused {
@@ -186,7 +187,7 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
                 deed(row.busy, "Pause", "", .Act { id: id.clone(), deed: .Pause })
             },
             if personal {
-                deed(row.busy, "Remove", "Removes your access and keeps the shared files.", .Act { id: id.clone(), deed: .Remove })
+                deed(row.busy, "Remove download", "Removes your access to all files in this download. Shared files are kept.", .Act { id: id.clone(), deed: .Remove })
             } else if job.place == core.Place.Plays {
                 deed(row.busy, "Remove", "Takes it off this list and deletes its files.", .Act { id: id.clone(), deed: .Remove })
             } else {
@@ -195,12 +196,13 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
         ]
     }
     let title: web.dom.Attr = match job.name { .Some(n) => set("title", n), .None => web.dom.NO }
-    box("li", "grid grid-cols-1 items-center gap-x-6 gap-y-2 py-4 sm:grid-cols-[minmax(0,1fr)_--spacing(78)]", [
+    box("li", "transfer grid grid-cols-1 items-center gap-x-4 gap-y-3 py-5 sm:grid-cols-[minmax(0,1fr)_auto]", [
+        el("movie-files", "flex min-w-0 flex-col gap-3 empty:hidden sm:col-span-2", [set("data-job", id)], []),
         div("flex min-w-0 flex-col gap-2", [
-            el("div", "truncate text-base font-medium text-ink sm:text-sm", [title], [txt(web.text.glue([name.title, " "])), say("span", "font-normal text-pencil", name.tags)]),
+            el("div", "truncate text-base font-medium text-ink sm:text-sm", [title, set("data-job-fallback","")], [txt(web.text.glue([name.title, " "])), say("span", "font-normal text-pencil", name.tags)]),
             meter(if done { 1.0 } else { share(job.progress) ?? 0.0 }, "Downloaded", !(job.status is .Downloading | .Done { .. })),
             div("flex flex-col gap-0.5 text-sm tabular-nums", [
-                say("p", "truncate text-pencil", job_facts(job)),
+                say("p", "text-pretty text-soft", job_facts(job)),
                 if job.status is .Error { error } {
                     box("p", "text-pretty text-error", [
                         txt(web.format.sentence(error.message)),
@@ -211,8 +213,7 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
                 },
             ]),
         ]),
-        // The three choices are wider than the column for the buttons, so on a wide screen they take a line of their own.
-        div(if row.asking { "flex items-center gap-1 whitespace-nowrap sm:justify-end sm:col-span-2" } else { "flex items-center gap-1 whitespace-nowrap sm:justify-end" }, deeds),
+        div("flex flex-wrap items-center gap-1 sm:justify-end", deeds),
     ])
 }
 
@@ -229,7 +230,10 @@ fn downloads_view(a: App) -> web.dom.Node needs { Page } {
             })
         } else {
             let rows = [download_part(a, i) for i in 0..a.jobs.all.len()]
-            el("ul", "divide-y divide-white/8", [set("role", "list")], rows)
+            el("movie-transfers", "block", [set("data-live", word(a.jobs.link == Link.Live)), set("data-count", web.text.whole(rows.len()))], [
+                el("p", "text-sm text-error empty:hidden", [set("role", "status")], []),
+                el("ul", "divide-y divide-white/8", [set("role", "list")], rows),
+            ])
         },
     ])
 }

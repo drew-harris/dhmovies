@@ -289,6 +289,13 @@ fn sources_view(a: App, page: core.TitlePage, series: bool) -> web.dom.Node need
             } else {
                 none()
             }
+            if !series && web.release.is_video(r) {
+                let href = "/library?video=$video&source=${web.text.encoded(id)}#release=${web.text.encoded(r.name)}"
+                action = div("flex shrink-0 items-center gap-1", [
+                    el("a", button_class(.Quiet,.Medium), [set("href", href), set("aria-label", "Download this source: ${r.name}")], [txt("Download")]),
+                    action,
+                ])
+            }
             items.push(result_row(r, Row {
                 href: web.route.play(video, .Some(id.clone())),
                 pick: items.is_empty(),

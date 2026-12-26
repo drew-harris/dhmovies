@@ -14,6 +14,7 @@
 <template id="content">
   <section id="request" class="pb-6" hidden>
     <h2 class="text-lg font-medium text-ink">Download to Jellyfin</h2>
+    <div id="selection" class="mt-4 flex items-center gap-4"></div>
     <p class="py-4 text-sm text-soft">Keep this movie in your private library. Once the download starts, you can close this tab.</p>
     <div class="flex flex-wrap gap-2">
       <button id="keep">Download</button>
@@ -23,7 +24,7 @@
   <h1 class="text-lg font-medium text-ink">My library</h1>
   <p id="usage" class="pt-4 text-base text-pencil sm:text-sm"></p>
   <ul id="library" class="divide-y divide-white/8"></ul>
-  <h2 class="pt-6 text-lg font-medium text-ink">Temporary streams</h2>
+  <h2 id="temporary" class="pt-6 text-lg font-medium text-ink" hidden>Temporary streams</h2>
   <ul id="streams" class="divide-y divide-white/8"></ul>
   <p id="status" class="text-sm text-soft" role="status"></p>
 </template>

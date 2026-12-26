@@ -186,3 +186,8 @@
     0 1px 4px rgb(0 0 0 / 0.8),
     0 0 12px rgb(0 0 0 / 0.5);
 }
+
+/* Keep the original controls for jobs without any personal video requests. */
+.transfer:has(movie-files:not(:empty)) [data-job-fallback] {
+  display: none;
+}
