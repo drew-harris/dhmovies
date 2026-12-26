@@ -49,6 +49,8 @@ services:
       JELLYFIN_PUBLIC_URL: "${JELLYFIN_PUBLIC_URL:-}"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:47919/healthz"]
+      start_period: 15s
+      start_interval: 1s
       interval: 3s
       timeout: 3s
       retries: 20
@@ -66,7 +68,9 @@ services:
       - ./.dev/jellyfin/cache:/cache
       - ./.dev/data/libraries:/media:ro
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8096/health"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8096/health >/dev/null && curl -fsS http://127.0.0.1:8096/System/Info/Public | grep -q StartupWizardCompleted"]
+      start_period: 15s
+      start_interval: 1s
       interval: 3s
       timeout: 3s
       retries: 30

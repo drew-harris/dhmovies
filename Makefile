@@ -14,9 +14,11 @@ auth-test:
 isolation-test:
 	@python3 -B scripts/test_isolation.py
 
-.PHONY: phase-test
-phase-test:
+.PHONY: browser-test phase-test
+browser-test:
 	@uv run --no-project --with playwright python -B scripts/test_phases.py $(PHASE)
+
+phase-test: browser-test
 	@if [ "$(PHASE)" = 10 ]; then $(MAKE) release-test; fi
 
 VERSION ?= 0.1.0-rc1
