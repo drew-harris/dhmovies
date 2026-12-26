@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from jellyfin import Jellyfin
+import subtitles
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,7 @@ def status():
 
 
 def smoke():
+    subtitles.configure(subtitles.client(compose("ps", "-q", "jellyfin", capture=True), DATA), check_only=True)
     compose("exec", "-T", "movies", "torrential", "jellyfin", "status")
     for command in ("users", "libraries"):
         result = compose("exec", "-T", "movies", "torrential", "jellyfin", command, "--json", capture=True)
@@ -122,10 +124,14 @@ def smoke():
 
 def integration(image):
     """Run destructive tests only against a fresh server with memory-backed storage."""
+    import test_subtitles
+
     services = json.loads(compose("config", "--format", "json", capture=True))["services"]
     with tempfile.TemporaryDirectory(dir=DATA) as folder:
+        subtitles.install(Path(folder))
         server = run("docker", "run", "-d", "--rm", "-p", "127.0.0.1::8096",
-                     "--tmpfs", "/config", "--tmpfs", "/cache", "--tmpfs", "/media",
+                     "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{folder}/plugins:/config/plugins",
+                     "--tmpfs", "/config", "--tmpfs", "/cache", "--tmpfs", "/media:mode=1777",
                      services["jellyfin"]["image"], capture=True)
         try:
             api = Jellyfin(run("docker", "port", server, "8096/tcp", capture=True))
@@ -153,6 +159,7 @@ def integration(image):
             if ([u["Name"] for u in api.request("/Users", token=key)] != ["drew"]
                     or api.request("/Library/VirtualFolders", token=key)):
                 sys.exit("Jellyfin test left users or libraries behind")
+            test_subtitles.integration(server, Path(folder))
         finally:
             run("docker", "rm", "-f", server, capture=True)
 
@@ -180,8 +187,9 @@ def main(command):
         bootstrap()
         prepare_storage()
         try:
-            compose("up", "--wait", "--wait-timeout", "150", "jellyfin")
+            subtitles.compose_up(compose, DATA / "jellyfin/config")
             Jellyfin(address("jellyfin")).setup(DATA, PROJECT)
+            subtitles.configure(subtitles.client(compose("ps", "-q", "jellyfin", capture=True), DATA))
             os.environ["JELLYFIN_PUBLIC_URL"] = url("jellyfin")
             compose("up", "--build", "--wait", "--wait-timeout", "150")
         except subprocess.CalledProcessError:
@@ -195,6 +203,7 @@ def main(command):
         entry = test_command(sys.argv[2:]) if command == "test" else None
         bootstrap()
         run(sys.executable, "-B", "scripts/test_jellyfin.py")
+        run(sys.executable, "-B", "scripts/test_subtitles.py")
         image = PROJECT + "-tests"
         run("docker", "build", "-f", "docker/Dockerfile", "--target", "build",
             "--build-arg", f"CACHE_SCOPE={PROJECT}", "-t", image, ".")

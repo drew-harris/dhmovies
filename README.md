@@ -39,6 +39,12 @@ containers. You can delete it after saving or changing the password. Subsequent
 starts leave configured Jellyfin accounts alone. A full reset generates a new
 password on the next start. Choose `/media` for a test library.
 
+`make dev` downloads the pinned [Subtitle Extract plugin](https://github.com/jellyfin/jellyfin-plugin-subtitleextract)
+from Jellyfin on first install. It enables extraction during library scans
+and starts a background pass for existing media. `make smoke` checks the
+plugin and its settings. The [Appbox deployment script](docs/appbox.md#embedded-subtitles)
+does the same setup for production.
+
 `make dev` runs `torrential admin bootstrap drew` inside the Movies container
 after the engine migrates its database. The first link is by Jellyfin ID.
 The command is safe to repeat for the same account and refuses to replace it.

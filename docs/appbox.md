@@ -280,19 +280,43 @@ Compose `.env` automatically. Keep credentials out of the rendered YAML.
 | `MOVIES_DIGEST` | `sha256:` plus the 64 hex digits published for the tested `ghcr.io/drew-harris/dhmovies` image |
 | `CADDY_REPLICAS` | `0` for bootstrap, `1` at cutover and for every normal update |
 
-The same Bash pipeline drives the first install and updates:
+Use the [Swarm deployment script](../scripts/deploy_swarm.sh) for both the first install and updates.
 
 ```bash
-set -euo pipefail
-docker stack config -c deploy/stack.yml | docker stack deploy -c - dhmovies
+scripts/deploy_swarm.sh
 docker stack services dhmovies
 docker stack ps --no-trunc dhmovies
 ```
 
 Use `docker stack config -c deploy/stack.yml` alone to preview. For a private
 GHCR package, log in with a read-only token and add `--with-registry-auth`
-to `stack deploy`. Deployment returns before tasks finish starting. Check
-replicas, actual container health and HTTPS before recording success.
+to `scripts/deploy_swarm.sh`. The script waits for convergence, then
+[configures Subtitle Extract](../scripts/subtitles.py) in the running Jellyfin
+service. Check replicas, container health and HTTPS before recording success.
+
+### Embedded subtitles
+
+On the first upgrade of an existing site, allow for one brief Jellyfin
+restart that interrupts playback. The installer verifies the active task's
+configuration mount, stages Subtitle Extract 7.0.0.0 under
+`$SITE/jellyfin/plugins` and restarts just Jellyfin to load it. Fresh
+bootstrap already stages the plugin. Keep this version paired with Jellyfin
+10.11.8. The archive is checked against its pinned SHA-256 and plugin
+auto-updates are disabled for this installation.
+
+The script verifies the plugin, enables extraction during scans and starts
+**Extract Subtitles** in the background for existing titles. Check progress
+in Jellyfin under **Dashboard → Scheduled Tasks**. A large library can take
+time and additional disk I/O. New imports can spend longer scanning.
+The extracted tracks live in Jellyfin's persistent data under `/config`.
+The library stays read-only. This does not search online for missing captions.
+
+If setup fails after the stack converges, rerun `python3 -B scripts/subtitles.py`
+with the same `SITE`. Running and completed tasks are left alone. A failed or
+cancelled task is retried. A conflicting plugin version or changed binary
+stops setup for inspection. To roll back the plugin, stop the Jellyfin
+service, move the installed plugin directory outside `plugins`, then restore
+one replica using the previous deployment procedure.
 
 ### BitTorrent peer port
 
@@ -369,7 +393,7 @@ The snapshot predates password rotation and is not a full site backup.
 
 ### Fresh cutover checklist
 
-1. **Already complete on Appbox.** For a fresh site, run the pipeline with
+1. **Already complete on Appbox.** For a fresh site, run the deployment script with
    `CADDY_REPLICAS=0`. When both apps are healthy and Jellyfin status
    succeeds, link the original `drew` account by Jellyfin ID:
 
@@ -382,7 +406,7 @@ The snapshot predates password rotation and is not a full site backup.
 2. After owner approval, check the Appbox certificate mounts under `/etc/ssl/domains/`. Save the
    host Caddyfile and systemd drop-in. Stop and disable `caddy-appbox-reload.timer`
    and `caddy.service` to free 443. Set `export CADDY_REPLICAS=1` and run
-   the same pipeline. On failure scale `dhmovies_caddy` to zero, wait for
+   the same deployment script. On failure scale `dhmovies_caddy` to zero, wait for
    443 to be free and restart the host service and timer.
 3. Test TLS and both hostnames externally. Confirm the gateway address reaches
    Caddy unchanged. Run the authorization checks below. Restore host Caddy
@@ -431,7 +455,7 @@ restore before automating updates.
   Jellyfin, secrets and backups directories. Scale both writers down and
   wait for exit before copying databases. Compose's named state volume is
   unrelated. Back up media separately with hardlinks preserved.
-- Export the new digest and run the pipeline with `CADDY_REPLICAS=1`.
+- Export the new digest and run the deployment script with `CADDY_REPLICAS=1`.
   Check health, Jellyfin access, disk space and failed imports (the latter
   via `/healthz/imports` inside Movies). Notify on failure. Test that one
   push updates the running digest and the next timer tick does nothing.

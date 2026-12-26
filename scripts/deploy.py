@@ -11,6 +11,7 @@ import time
 
 import dev
 from jellyfin import Jellyfin
+import subtitles
 
 DEPLOY = dev.ROOT / "deploy"
 
@@ -59,6 +60,7 @@ class Installation:
         if self.compose("ps","-q",capture=True):
             raise SystemExit("Stop this release before bootstrap.")
         try:
+            subtitles.install(self.root / "jellyfin")
             self.compose("up","--wait","jellyfin",bootstrap=True)
             address = self.compose("port","jellyfin","8096",bootstrap=True,capture=True)
             Jellyfin(address).setup(self.root, self.project)
@@ -69,6 +71,8 @@ class Installation:
         for key in ("secrets/jellyfin-key", "tls/key.pem", "tls/fullchain.pem"):
             if not (self.root / key).is_file():
                 raise SystemExit(f"Missing {key}")
+        subtitles.compose_up(self.compose, self.root / "jellyfin")
+        subtitles.configure(subtitles.client(self.compose("ps", "-q", "jellyfin", capture=True), self.root))
         self.compose("up","-d","--wait","--wait-timeout","160","movies")
         self.compose("exec","-T","movies","torrential","admin","bootstrap","drew")
         self.compose("up","-d","--wait","--wait-timeout","80","proxy","monitor")
