@@ -9,7 +9,7 @@ members and set [resource limits](docs/auth-testing.md#resource-limits).
 
 ## Local development
 
-Requires Git, Make, Python 3.9+, and Docker with a recent Compose v2+ and BuildKit
+Requires Git, Make, Python 3.9+, and Docker with Compose 2.24+ and BuildKit
 on macOS or Linux. Start the local Docker engine first. The build installs the
 pinned Blood toolchain and LLVM 20 inside Docker.
 
@@ -116,12 +116,35 @@ PHASE=10` for the cumulative media and browser tests followed by the optimized
 release rehearsal. `make release-test` runs just the HTTPS and recovery checks.
 Both use disposable stacks. The release build creates a versioned local image.
 
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) checks the Swarm template on PRs and pushes to
+`main`. PRs run packages and playback in parallel. Only pushes to `main` build
+and test the release image. The final `test` check requires every selected job.
+
+| Job | Commands |
+| --- | --- |
+| Packages | `make test`, `make jellyfin-test` |
+| Playback | `make dev`, `make smoke`, `make down`, `make auth-test`, `make isolation-test`, `make browser-test PHASE=10` |
+| Release | `make release-test` |
+
+Each job caches its Blood compiler stores by architecture, suite, toolchain
+inputs and source tree. Changes can reuse compiled objects from a previous
+tree. Tests still execute. Compose probes startup every second, then switches
+to the normal health check interval once a service is ready.
+
+PRs changing only `docs/*.md`, `PLAN.md` or `AGENTS.md` skip both PR jobs.
+New commits and closing a PR cancel unfinished PR work. For a merge commit
+on `main`, CI can reuse the package and playback results of a successful
+same-repository PR run on the second parent that verified the identical Git
+tree. Direct pushes, missing results and lookup failures run all three jobs.
+Publishing waits for every selected job and uses the image tested on that push.
+
 ## Appbox
 
 The [single-node Swarm stack](deploy/stack.yml) runs Movies, Jellyfin and
-Caddy. [CI](.github/workflows/ci.yml) tests pull requests. On pushes to
-`main`, [Publish Movies](.github/workflows/publish.yml) tests the same
-revision and publishes the verified Linux amd64 image to
+Caddy. On pushes to `main`, [Publish Movies](.github/workflows/publish.yml)
+publishes the verified Linux amd64 image to
 `ghcr.io/drew-harris/dhmovies`. Follow the [Appbox deployment plan](docs/appbox.md)
 for first setup, image selection and the remaining rollout work.
 

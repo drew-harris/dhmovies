@@ -37,6 +37,10 @@ fn night_search() -> daemon.fake.Search {
     ], ["knaben", "archive.org"])
 }
 
+// The fourth file list is already in flight during the third peer's 500ms
+// first-byte timeout. Leave it another 500ms to answer under load.
+const NIGHT_FALLBACK_TIMING: daemon.titles.Timing = daemon.titles.Timing { file_list: SECOND, ..TIMING }
+
 /// The peers of those releases.
 fn of_night(swarm: daemon.fake.Swarm) -> Vec<daemon.fake.TorrentFile> {
     let n = night()
@@ -572,7 +576,7 @@ fn nothing_else(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.Sh
 test "title play: replace with no other source fails and leaves the stalled download alone" {
     provide { std.sys.Host, std.os.Libc, host.NetworkCalls, assets.Carried, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake, Nowhere, NoWeb, daemon.fake.Films(true), NoSubtitles } {
         searching(night_search(), { made_up => provide { Disk.Fake(plenty()), daemon.fake.Scripts(made_up) } {
-            rigged(100 * MI, { root, swarm => serve(root, Setting {}, swarm, Exposure {}, { r, ctx => went(try { nothing_else(r, ctx, swarm, made_up)? }) })? })?
+            rigged(100 * MI, { root, swarm => serve(root, Setting { timing: NIGHT_FALLBACK_TIMING }, swarm, Exposure {}, { r, ctx => went(try { nothing_else(r, ctx, swarm, made_up)? }) })? })?
         } })?
     }
 }

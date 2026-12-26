@@ -2,41 +2,33 @@ name: CI
 
 on:
   pull_request:
+    # A close event joins the same concurrency group to retire unfinished PR work.
+    types: [opened, synchronize, reopened, closed]
   workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: dhmovies-ci-${{ github.event_name }}-${{ github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  plan:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    concurrency:
-      group: dhmovies-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    env:
-      VERSION: 0.1.0-main.${{ github.run_number }}.${{ github.run_attempt }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      suites: ${{ steps.plan.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Check for documentation-only pull requests
-        id: changes
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # Compare the tested merge with its base. Missing history or errors
-          # run the full suite. README.md and skills are Linux test fixtures.
-          if git diff --quiet --no-renames --ignore-submodules=none "$BASE" HEAD -- . \
-              ':(exclude,glob)docs/*.md' ':(exclude)PLAN.md' ':(exclude)AGENTS.md'; then
-            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
-          fi
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-        if: steps.changes.outputs.docs_only != 'true'
-        with:
-          enable-cache: false
       - name: Check the Swarm template
         env:
           SITE: /srv/dhmovies/site
@@ -44,30 +36,102 @@ jobs:
           CADDY_REPLICAS: "1"
           MOVIES_DIGEST: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         run: docker stack config -c deploy/stack.yml | docker stack config -c - >/dev/null
-      - name: Build and test on Linux
-        if: steps.changes.outputs.docs_only != 'true'
+      - run: python3 -B scripts/test_ci_plan.py
+      - name: Select suites
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: python3 -B scripts/ci_plan.py
+
+  suite:
+    needs: plan
+    if: needs.plan.outputs.suites != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
+    env:
+      VERSION: 0.1.0-main.${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: cache
+        with:
+          path: ${{ runner.temp }}/blood-cache
+          key: blood-v1-${{ runner.arch }}-${{ matrix.suite }}-${{ hashFiles('workspace.blood', 'package.lock', 'docker/Dockerfile') }}-${{ needs.plan.outputs.tree }}
+          restore-keys: |
+            blood-v1-${{ runner.arch }}-${{ matrix.suite }}-${{ hashFiles('workspace.blood', 'package.lock', 'docker/Dockerfile') }}-
+      - name: Restore Blood compiler stores
+        run: python3 -B scripts/ci_cache.py restore ${{ matrix.suite }}
+      - name: Linux package checks and tests
+        if: matrix.suite == 'packages'
+        run: make test
+      - name: Jellyfin integration
+        if: matrix.suite == 'packages'
+        run: make jellyfin-test
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        if: matrix.suite == 'playback'
+        with:
+          enable-cache: false
+      - name: Build and smoke test
+        if: matrix.suite == 'playback'
         run: |
           make dev
           make smoke
-          # Later suites use the image and their own disposable services.
           make down
-          make test
+      - name: Authentication and isolation
+        if: matrix.suite == 'playback'
+        run: |
           make auth-test
           make isolation-test
-          make jellyfin-test
-      - name: Test playback, release image and recovery
-        if: steps.changes.outputs.docs_only != 'true'
-        run: make phase-test PHASE=10 VERSION="$VERSION"
+      - name: Browser and playback
+        if: matrix.suite == 'playback'
+        run: make browser-test PHASE=10
+      - name: Optimized image and recovery
+        if: matrix.suite == 'release' && github.event_name == 'push'
+        run: make release-test VERSION="$VERSION"
       - name: Export the tested image
-        if: github.event_name == 'push'
+        if: matrix.suite == 'release' && github.event_name == 'push'
         run: |
           image=$(PYTHONPATH=scripts python3 -B -c 'import release, sys; print(release.image(sys.argv[1]))' "$VERSION")
           docker tag "$image" "dhmovies-ci:$GITHUB_SHA"
           docker save -o "$RUNNER_TEMP/movies.tar" "dhmovies-ci:$GITHUB_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name == 'push'
+        if: matrix.suite == 'release' && github.event_name == 'push'
         with:
           name: movies-${{ github.sha }}
           path: ${{ runner.temp }}/movies.tar
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+      - name: Save Blood compiler stores
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -B scripts/ci_cache.py save ${{ matrix.suite }}
+
+  # Preserve the required check name even when the docs-only path skips the matrix.
+  test:
+    needs: [plan, suite]
+    if: always() && github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all selected suites
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RESULT: ${{ needs.suite.result }}
+          SUITES: ${{ needs.plan.outputs.suites }}
+        run: |
+          test "$PLAN" = success
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$SUITES" == '[]' ]]; then
+            test "$RESULT" = skipped
+          else
+            test "$RESULT" = success
+          fi
+      - name: Verified tree ${{ needs.plan.outputs.tree }}
+        if: github.event_name == 'pull_request' && needs.suite.result == 'success'
+        run: echo "All pull request suites passed."
