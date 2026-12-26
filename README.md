@@ -27,8 +27,9 @@ separate WebAssembly and native compiler caches for each workspace. The
 first build after Docker evicts a cache will take longer. Use a release
 build for runtime performance measurements.
 
-`make test` reuses compiled objects in a workspace-specific Docker volume
-and runs the tests every time. `make reset CONFIRM=1` also removes this
+`make test`, `make test-pkg` and `make jellyfin-test` reuse compiled objects
+in a workspace-specific Docker volume and run the tests every time.
+Run these commands one at a time in a checkout. `make reset CONFIRM=1` also removes this
 volume, along with **all local data** listed below.
 
 On first startup, `make dev` completes Jellyfin's setup wizard and creates the
@@ -54,6 +55,7 @@ See the [manual authentication test guide](docs/auth-testing.md).
 | `make phase-test PHASE=9` | Exercise provisioning, local torrents, playback, cleanup and resource limits with Chrome and `uv` |
 | `make logs` | Follow the service logs |
 | `make test` | Check the Blood packages and run application tests in Linux |
+| `make test-pkg PKG=web` | Iterate on one Linux package with the usual fixtures, skipping the workspace check and other packages |
 | `make jellyfin-test` | Test authentication, permissions, media and revocation against a disposable Jellyfin |
 | `make jellyfin-status` | Check Jellyfin health and privileged API access |
 | `make jellyfin-users` | List users, administrator roles and disabled accounts |
