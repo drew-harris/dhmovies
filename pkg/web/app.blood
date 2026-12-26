@@ -94,8 +94,6 @@ pub struct App {
     tv: bool
     /// What pages are drawn into.
     draft: u64
-    /// The browser is on the machine the engine runs on, by the address it opened.
-    local: bool
     href: str
     route: web.route.Route
     /// Counts pages, whose requests end with them.
@@ -500,7 +498,6 @@ pub fn start() -> u64 needs { web.js.Js } {
     let at = std.hot.box_new(web.dom.Draft { tv, languages: names })
     let draft = web.dom.Drafts.of(at)
     provide { Browser.Live, web.dom.Pen.Live(draft) } {
-        let host = web.js.GLOBAL.get("location").get("hostname").to_text()
         let a = App {
             page: web.dom.mount(document.call("getElementById", [web.js.text("root")])),
             sheets: web.dom.mount(document.get("body")),
@@ -508,7 +505,6 @@ pub fn start() -> u64 needs { web.js.Js } {
             net: web.net.Net.new(),
             tv,
             draft: at,
-            local: host == "127.0.0.1" || host == "localhost" || host == "[::1]",
             href: web.js.GLOBAL.get("location").get("href").to_text(),
             route: here(),
         }
