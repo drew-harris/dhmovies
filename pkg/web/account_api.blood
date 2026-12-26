@@ -1,0 +1,73 @@
+/// The account and library responses used by the browser.
+namespace web.api
+
+pub struct BrowserSession {
+    pub id: str
+    pub created: u64
+    pub current: bool
+}
+
+pub struct Member {
+    pub id: str
+    pub username: str
+    pub remote: str
+    pub role: str
+    pub stage: str
+    pub enabled: bool
+    pub sessions: u64
+}
+
+pub struct Directory {
+    pub health: str
+    pub users: Vec<Member>
+}
+
+pub struct Cleanup {
+    pub username: str
+    pub requests: u64
+    pub links: u64
+    pub shared: u64
+    pub pending: u64
+}
+
+pub struct Usage {
+    pub username: str
+    pub logical: u64
+    pub quota: u64
+    pub downloads: bool
+    pub streams: u64
+    pub requests: u64
+}
+
+pub struct Capacity {
+    pub downloads: u64
+    pub streams: u64
+}
+
+pub struct Resources {
+    pub users: Vec<Usage>
+    pub limits: Capacity
+    pub physical: u64
+    pub free: u64
+    pub total: u64
+    pub reserve: u64
+    pub pending: u64
+    pub active: u64
+    pub queued: u64
+    pub rate: u64
+    pub streams: u64
+    pub converting: u64
+    pub failed: u64
+}
+
+pub struct MediaRequest {
+    pub id: str
+    pub file: u32
+    pub name: str
+    pub intent: str
+    pub size: u64
+    pub verified: u64
+    pub stage: str
+    pub error: str
+    pub url: str
+}

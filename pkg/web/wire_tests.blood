@@ -33,3 +33,11 @@ test "what is no JSON is refused" {
         for text in ["[]", " {} ", "[1, -2.5]", "\"a\"", "null", "{\"a\":[{\"b\":true}]}"] { assert !Reader.of(text).bad }
     }
 }
+
+test "account errors can omit the engine error code" {
+    provide { web.js.Js.Fake } {
+        let error = web.api.error_of(403, "{\"error\":{\"message\":\"Check your credentials and account access.\"}}")
+        assert error.message == "Check your credentials and account access."
+        assert read<web.api.Error>("{}") is .None
+    }
+}

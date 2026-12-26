@@ -1,0 +1,77 @@
+/// Read the personal and administrative views returned by the Movies API.
+namespace web.wire
+
+impl Wire for web.api.BrowserSession {
+    fn of(mut r: Reader, v: u32) -> web.api.BrowserSession {
+        web.api.BrowserSession {
+            id: need(mut r, v, "id"), created: need(mut r, v, "created"), current: need(mut r, v, "current"),
+        }
+    }
+}
+
+impl Wire for web.api.Member {
+    fn of(mut r: Reader, v: u32) -> web.api.Member {
+        web.api.Member {
+            id: need(mut r, v, "id"), username: need(mut r, v, "username"), remote: need(mut r, v, "remote"),
+            role: need(mut r, v, "role"), stage: need(mut r, v, "stage"), enabled: need(mut r, v, "enabled"),
+            sessions: need(mut r, v, "sessions"),
+        }
+    }
+}
+
+impl Wire for web.api.Directory {
+    fn of(mut r: Reader, v: u32) -> web.api.Directory {
+        web.api.Directory {
+            health: need(mut r, v, "health"), users: need(mut r, v, "users"),
+        }
+    }
+}
+
+impl Wire for web.api.Cleanup {
+    fn of(mut r: Reader, v: u32) -> web.api.Cleanup {
+        web.api.Cleanup {
+            username: need(mut r, v, "username"), requests: need(mut r, v, "requests"), links: need(mut r, v, "links"),
+            shared: need(mut r, v, "shared"), pending: need(mut r, v, "pending"),
+        }
+    }
+}
+
+impl Wire for web.api.Usage {
+    fn of(mut r: Reader, v: u32) -> web.api.Usage {
+        web.api.Usage {
+            username: need(mut r, v, "username"), logical: need(mut r, v, "logical"), quota: need(mut r, v, "quota"),
+            downloads: need(mut r, v, "downloads"), streams: need(mut r, v, "streams"),
+            requests: need(mut r, v, "requests"),
+        }
+    }
+}
+
+impl Wire for web.api.Capacity {
+    fn of(mut r: Reader, v: u32) -> web.api.Capacity {
+        web.api.Capacity {
+            downloads: need(mut r, v, "downloads"), streams: need(mut r, v, "streams"),
+        }
+    }
+}
+
+impl Wire for web.api.Resources {
+    fn of(mut r: Reader, v: u32) -> web.api.Resources {
+        web.api.Resources {
+            users: need(mut r, v, "users"), limits: need(mut r, v, "limits"), physical: need(mut r, v, "physical"),
+            free: need(mut r, v, "free"), total: need(mut r, v, "total"), reserve: need(mut r, v, "reserve"),
+            pending: need(mut r, v, "pending"), active: need(mut r, v, "active"), queued: need(mut r, v, "queued"),
+            rate: need(mut r, v, "rate"), streams: need(mut r, v, "streams"), converting: need(mut r, v, "converting"),
+            failed: need(mut r, v, "failed"),
+        }
+    }
+}
+
+impl Wire for web.api.MediaRequest {
+    fn of(mut r: Reader, v: u32) -> web.api.MediaRequest {
+        web.api.MediaRequest {
+            id: need(mut r, v, "id"), file: need(mut r, v, "file"), name: need(mut r, v, "name"),
+            intent: need(mut r, v, "intent"), size: need(mut r, v, "size"), verified: need(mut r, v, "verified"),
+            stage: need(mut r, v, "stage"), error: need(mut r, v, "error"), url: need(mut r, v, "url"),
+        }
+    }
+}

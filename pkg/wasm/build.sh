@@ -67,8 +67,4 @@ boot=$(keep "$work/boot.js")
 name_in "$work/index.html" /assets/app.css "/assets/$css"
 name_in "$work/index.html" /assets/boot.js "/assets/$boot"
 mv "$work/index.html" "$out/index.html"
-cp pkg/web/account.html pkg/web/account.css pkg/web/account.js pkg/web/library.html pkg/web/library.js "$out/"
-name_in "$out/library.html" /assets/app.css "/assets/$css"
-name_in "$out/library.html" /assets/boot.js "/assets/$boot"
-name_in "$out/account.js" /assets/app.css "/assets/$css"
 chmod 644 "$out/index.html"

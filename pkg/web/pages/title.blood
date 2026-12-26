@@ -242,7 +242,7 @@ pub fn details_view(a: App) -> web.dom.Node needs { Page } {
     ]))
     let series = d.card.kind == core.TitleKind.Series
     if !series {
-        play.push(el("a", button_class(.Secondary, .Large), [set("href", "/library?video=$id")], [txt("Download")]))
+        play.push(link("/library?video=$id", button_class(.Secondary, .Large), [], [txt("Download")]))
     }
     box("main", "flex flex-col gap-12 pt-[min(24vh,--spacing(52))]", [
         box("section", "flex max-w-xl flex-col gap-5", [

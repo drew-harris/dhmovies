@@ -12,17 +12,6 @@ fn Connection.auth_error(mut c: Connection, ctx: daemon.Ctx, r: Request, status:
     c.json(ctx, status, "{\"error\":{\"message\":${core.json.encode(message)}}}", r)?
 }
 
-fn Connection.auth_page(mut c: Connection, ctx: daemon.Ctx, r: Request, path: str) -> bool needs { Serving } fails { Gone } {
-    for file in ctx.assets {
-        if file.path == path {
-            let (bytes, _) = file.read(false)
-            let kind = if path.ends_with(".js") { "text/javascript" } else if path.ends_with(".css") { "text/css" } else { "text/html; charset=utf-8" }
-            return c.send(ctx, "200 OK", kind, "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n$APP_POLICY", bytes, r)?
-        }
-    }
-    c.empty(ctx, "404 Not Found", "", false)?
-}
-
 fn Connection.signed(mut c: Connection, ctx: daemon.Ctx, r: Request, token: str) -> bool needs { Serving } fails { Gone } {
     let secure = ctx.devices.addressing().exposure.secure(r.host())
     c.send(ctx, "200 OK", JSON, "Cache-Control: no-store\r\n${auth.cookie(token, secure)}", b"{}", r)?
@@ -56,8 +45,11 @@ fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bo
     if ctx.devices.addressing().exposure.public_address is .Some(public) && public.https && r.host() != .Some(public.host.clone()) {
         return c.empty(ctx,"403 Forbidden","",false)?
     }
-    if !post && (path == "/account.css" || path == "/account.js") { return c.auth_page(ctx, r, path)? }
-    if !post && path == "/login" { return c.auth_page(ctx, r, "/account.html")? }
+    // Sign-in uses the same shell and immutable browser bundle as signed-in pages.
+    // Only the embedded asset lookup is public, never the API or media dispatcher.
+    if !post && (path == "/login" || path.starts_with("/assets/")) {
+        return c.web_asset(ctx, r, false)?
+    }
     // In addition to the JSON-only parser and Fetch Metadata checks, require
     // the exact browser origin, including scheme and port, on every mutation.
     if post {
@@ -99,9 +91,6 @@ fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bo
             return c.empty(ctx, "303 See Other", "Location: /login\r\nCache-Control: no-store\r\n", false)?
         },
     }
-    if !post && path == "/account" { return c.auth_page(ctx, r, "/account.html")? }
-    if !post && path == "/library" { return c.auth_page(ctx, r, "/library.html")? }
-    if !post && path == "/library.js" { return c.auth_page(ctx, r, path)? }
     if !post && path == "/api/usage" {
         let usage = ctx.devices.usage(who,ctx) ?? return c.empty(ctx,"503 Service Unavailable","",false)?
         return c.json(ctx,"200 OK",usage,r)?

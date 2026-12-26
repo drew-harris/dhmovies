@@ -1,0 +1,278 @@
+/// Sign-in, sessions and account settings. Passwords live in the form, never in App.
+namespace web
+
+@derive(Copy, Eq)
+pub enum AccountAction { Login, Logout, Sessions, Manage }
+
+pub enum AccountMsg {
+    SignIn, SignOut, Change, Revoke(str),
+    Sessions, Usage, Members,
+    Refresh, Preview(str), Previewed,
+    Manage { action: str, id: str, label: str },
+    Saved { visit: u32, action: AccountAction, notice: str },
+}
+
+pub struct AccountPage {
+    sessions: Vec<web.api.BrowserSession> = []
+    usage: Option<web.api.Usage> = .None
+    resources: Option<web.api.Resources> = .None
+    directory: Option<web.api.Directory> = .None
+    busy: bool = false
+    status: str = ""
+    failed: bool = false
+}
+
+fn administrator() -> bool needs { Page } { web.js.GLOBAL.get("drewhRole").to_text() == "admin" }
+
+fn App.account_mounted(mut a: App) needs { Page } {
+    name_tab("Account · Drewh Movies")
+    let _ = a.ask("/api/auth/sessions", .Account(.Sessions))
+    if administrator() { a.members_ask() } else { a.usage_ask() }
+}
+
+fn App.members_ask(mut a: App) needs { Page } {
+    a.account.busy = true
+    let _ = a.ask("/api/admin/users", .Account(.Members))
+}
+
+fn App.usage_ask(mut a: App) needs { Page } {
+    let _ = a.ask("/api/usage", .Account(.Usage))
+}
+
+fn AccountPage.problem(mut p: AccountPage, message: str) {
+    p.status = message.clone()
+    p.failed = true
+}
+
+fn App.account_post(mut a: App, path: str, move writer: web.wire.Writer, action: AccountAction, notice: str) needs { Page } {
+    a.account.busy = true
+    let _ = a.ask_on(path, writer.done(), .Account(.Saved { visit: a.scope, action, notice: notice.clone() }))
+}
+
+fn form_text(form: web.js.Val, name: str) -> str needs { Page } {
+    form.get("elements").get(name).get("value").to_text()
+}
+
+fn App.account_action(mut a: App, m: AccountMsg, ev: web.js.Val) needs { Page } {
+    let _ = ev.call("preventDefault", [])
+    if a.account.busy { return }
+    a.account.failed = false
+    a.account.status = ""
+    let form = ev.get("currentTarget")
+    let w = web.wire.Writer.new()
+    match m {
+        .SignIn => {
+            w.text("username", form_text(form, "username"))
+            w.text("password", form_text(form, "password"))
+            a.account_post("/api/auth/login", move w, .Login, "")
+        }
+        .SignOut => a.account_post("/api/auth/logout", move w, .Logout, ""),
+        .Change => {
+            let next = form_text(form, "next")
+            if next != form_text(form, "confirm") {
+                a.account.problem("New passwords do not match.")
+                return
+            }
+            w.text("current", form_text(form, "current"))
+            w.text("next", next)
+            let _ = form.call("reset", [])
+            a.account_post("/api/auth/password", move w, .Sessions, "Password changed. Other Drewh Movies sessions signed out.")
+        }
+        .Revoke(id) => {
+            w.text("id", id)
+            a.account_post("/api/auth/sessions/revoke", move w, .Sessions, "Session revoked.")
+        }
+        .Refresh => a.members_ask(),
+        .Preview(id) => {
+            a.account.busy = true
+            let _ = a.ask("/api/admin/cleanup?id=${web.text.encoded(id)}", .Account(.Previewed))
+        }
+        .Manage { action, id, label } => {
+            w.text("action", action)
+            if !id.is_empty() { w.text("id", id) }
+            let notice = "$label completed."
+            if action == "create" || action == "delete" {
+                let username = form_text(form, "username")
+                w.text("username", username)
+                if action == "create" { notice = "$username can now sign in." }
+            }
+            if form.get("elements").get("password").exists() {
+                w.text("password", form_text(form, "password"))
+                let _ = form.call("reset", [])
+            }
+            if action == "limits" {
+                let fields = form.get("elements")
+                let bytes = web.text.round(fields.get("quota").get_number("valueAsNumber") * GIB)
+                if !(bytes >= 0.0 && bytes <= 9007199254740991.0) {
+                    a.account.problem("Enter a valid quota.")
+                    return
+                }
+                w.raw("quota", web.text.whole(bytes.to_u64()))
+                w.flag("downloads", fields.get("allowed").get("checked").truthy())
+            }
+            a.account_post("/api/admin/users", move w, .Manage, notice)
+        }
+        _ => {}
+    }
+}
+
+fn App.account_heard(mut a: App, move m: AccountMsg, ev: web.js.Val, reply: web.api.Reply) needs { Page } {
+    match m {
+        .Sessions => match (try reply.read<Vec<web.api.BrowserSession>>()) {
+            .Ok(rows) => a.account.sessions = rows,
+            .Err(e) => a.account.problem(e.message),
+        },
+        .Usage => {
+            if administrator() {
+                a.account.busy = false
+                match (try reply.read<web.api.Resources>()) {
+                    .Ok(info) => {
+                        let name = web.js.GLOBAL.get("drewhUsername").to_text()
+                        for u in info.users { if u.username == name { a.account.usage = .Some(u.clone()) } }
+                        a.account.resources = .Some(info)
+                    }
+                    .Err(e) => a.account.problem(e.message),
+                }
+            } else {
+                match (try reply.read<web.api.Usage>()) {
+                    .Ok(u) => a.account.usage = .Some(u),
+                    .Err(e) => a.account.problem(e.message),
+                }
+            }
+        }
+        .Members => a.members_received(reply),
+        .Previewed => {
+            a.account.busy = false
+            match (try reply.read<web.api.Cleanup>()) {
+                .Ok(p) => a.account.status = "${p.username}: ${p.requests} requests and ${p.links} library files would be removed. ${p.shared} shared jobs would remain. ${p.pending} files await cleanup across the server.",
+                .Err(e) => a.account.problem(e.message),
+            }
+        }
+        .Saved { visit, action, notice } => {
+            // Always discard the old app after a cookie change, even if the user navigated away.
+            let switched = action is .Login | .Logout
+            if visit != a.scope && !switched { return }
+            if reply is .Answer { status: 200, .. } {
+                if switched {
+                    let _ = web.js.GLOBAL.call("drewhSwitchAccount", [web.js.text(if action == .Login { "/" } else { "/login" })])
+                    return
+                }
+                a.account.status = notice.clone()
+                if action == .Manage { a.members_received(reply) } else {
+                    a.account.busy = false
+                    let _ = a.ask("/api/auth/sessions", .Account(.Sessions))
+                }
+            } else if visit == a.scope {
+                a.account.busy = false
+                a.account.problem(match reply {
+                    .Answer { status: 429, .. } => "Too many attempts. Wait a minute and try again.",
+                    .Answer { status, body } => web.api.error_of(status, body).message,
+                    _ => "Request failed. Please try again.",
+                })
+                // Provisioning can finish some steps before it encounters a conflict.
+                if action == .Manage { a.members_ask() }
+            }
+        }
+        _ => a.account_action(m, ev),
+    }
+}
+
+fn App.members_received(mut a: App, reply: web.api.Reply) needs { Page } {
+    match (try reply.read<web.api.Directory>()) {
+        .Ok(directory) => {
+            a.account.directory = .Some(directory)
+            a.usage_ask()
+        }
+        .Err(e) => {
+            a.account.busy = false
+            a.account.problem(e.message)
+        }
+    }
+}
+
+const INPUT_STYLE: str = "mt-1 block w-full min-w-0 rounded-lg border border-rule bg-raised px-3 py-2 text-base text-ink sm:text-sm"
+
+fn account_input(label: str, name: str, autocomplete: str, password: bool) -> web.dom.Node needs { Page } {
+    box("label", "text-sm text-soft", [txt(label), el("input", INPUT_STYLE, [
+        set("name", name), set("type", if password { "password" } else { "text" }),
+        set("autocomplete", autocomplete), set("required", ""), focused(autocomplete == "username"),
+        set_if(autocomplete == "off" && name == "username", "maxlength", "48"),
+    ], [])])
+}
+
+fn account_form(id: str, move m: AccountMsg, inputs: [web.dom.Node], label: str, busy: bool) -> web.dom.Node needs { Page } {
+    let children = inputs.to_vec()
+    children.push(el("button", button_class(.Primary, .Large), [set("type", "submit"), disabled(busy)], [txt(label)]))
+    el("form", "flex w-full max-w-md flex-col gap-3 py-2", [set_if(!id.is_empty(), "id", id), set("method", "post"), on("submit", .Account(move m))], children)
+}
+
+fn account_button(label: str, move m: AccountMsg, busy: bool) -> web.dom.Node needs { Page } {
+    press(button_class(.Secondary, .Medium), .Account(move m), [disabled(busy)], [txt(label)])
+}
+
+fn account_status(p: AccountPage) -> web.dom.Node needs { Page } {
+    el("p", if p.failed { "text-sm text-error" } else { "text-sm text-action" }, [set("id", "status"), set("role", "status")], [txt(p.status)])
+}
+
+fn login_view(a: App) -> web.dom.Node needs { Page } {
+    box("main", "mx-auto flex min-h-dvh max-w-md flex-col gap-3 px-page pt-[min(8vh,--spacing(16))]", [
+        say("p", "text-base font-semibold tracking-tight text-ink", "Drewh Movies"),
+        say("h1", "pt-6 text-lg font-medium text-ink", "Sign in"),
+        say("p", "text-sm text-soft", "Use your linked Jellyfin account."),
+        account_form("signin", .SignIn, [
+            account_input("Username", "username", "username", false),
+            account_input("Password", "password", "current-password", true),
+        ], "Sign in", a.account.busy),
+        account_status(a.account),
+    ])
+}
+
+fn session_row(s: web.api.BrowserSession, busy: bool) -> web.dom.Node needs { Page } {
+    let when = web.js.GLOBAL.get("Date").make([web.js.num(s.created.to_f64() * 1000.0)]).call("toLocaleString", []).to_text()
+    let name = if s.current { "This browser" } else { "Session ${s.id[0..std.num.min<u64>(8, s.id.len())]}" }
+    box("li", "flex items-center justify-between gap-4 py-3", [
+        div("min-w-0", [say("p", "text-ink", name), say("p", "text-sm text-pencil", "Started $when")]),
+        if s.current { none() } else { account_button("Revoke", .Revoke(s.id.clone()), busy) },
+    ]).keyed(s.id)
+}
+
+fn usage_text(u: web.api.Usage) -> str {
+    let extra = if u.downloads { "" } else { " · Library downloads disabled" }
+    "${web.format.bytes(u.logical.to_f64())} of ${web.format.bytes(u.quota.to_f64())} used, including pending downloads$extra"
+}
+
+fn account_heading(title: str) -> web.dom.Node needs { Page } { say("h2", "pt-6 text-base font-medium text-ink", title) }
+
+fn account_view(a: App) -> web.dom.Node needs { Page } {
+    let p = a.account
+    let rows: Vec<web.dom.Node> = [session_row(s, p.busy) for s in p.sessions]
+    collection_page(a, .Account, [
+        div("flex items-center justify-between gap-4", [
+            div("min-w-0", [
+                say("h1", "wrap-anywhere text-lg font-medium text-ink", web.js.GLOBAL.get("drewhUsername").to_text()),
+                say("p", "text-sm text-soft", if administrator() { "Administrator" } else { "Member" }),
+            ]),
+            account_button("Sign out", .SignOut, p.busy).with(set("id", "logout")),
+        ]),
+        account_heading("Library storage"),
+        if p.usage is .Some(u) {
+            div("flex flex-col gap-1", [
+                el("p", "text-sm text-soft", [set("id", "usage"), set("aria-live", "polite")], [txt(usage_text(u))]),
+                el("meter", "w-full", [set("min", "0"), set("max", if u.quota == 0 { "1" } else { "${u.quota}" }),
+                    set("value", if u.quota == 0 { "1" } else { "${u.logical}" }), set("aria-label", "Quota used")], []),
+            ])
+        } else { none() },
+        account_heading("Signed-in sessions"),
+        say("p", "text-sm text-soft", "Sessions expire 24 hours after sign-in."),
+        el("ul", "divide-y divide-white/8", [set("id", "sessions")], rows),
+        account_heading("Change password"),
+        say("p", "text-sm text-soft", "This changes your Jellyfin password and signs out your other Drewh Movies sessions."),
+        account_form("change", .Change, [
+            account_input("Current password", "current", "current-password", true),
+            account_input("New password", "next", "new-password", true),
+            account_input("Confirm new password", "confirm", "new-password", true),
+        ], "Change password", p.busy),
+        if administrator() { admin_view(p) } else { none() },
+        account_status(p),
+    ])
+}

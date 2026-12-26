@@ -43,6 +43,8 @@ pub enum Msg {
     Title(TitleMsg),
     Torrents(TorrentsMsg),
     Downloads(DownloadsMsg),
+    Account(AccountMsg),
+    Library(LibraryMsg),
     Devices(DevicesMsg),
     Player(PlayerMsg),
     /// Something about the video that plays, the `n`th on screen.
@@ -123,6 +125,8 @@ pub struct App {
     title: TitleView = TitleView {}
     torrents: TorrentsPage = TorrentsPage {}
     downloads: DownloadsPage = DownloadsPage {}
+    account: AccountPage = AccountPage {}
+    library: LibraryPage = LibraryPage {}
     devices: DevicesPage = DevicesPage {}
     player: Player = Player {}
     stage: Stage = Stage {}
@@ -227,6 +231,8 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
         .Title(m) => a.title_heard(move m, ev, reply),
         .Torrents(m) => a.torrents_heard(move m, ev),
         .Downloads(m) => a.downloads_heard(move m, reply),
+        .Account(m) => a.account_heard(move m, ev, reply),
+        .Library(m) => a.library_heard(move m, ev, reply),
         .Devices(m) => a.devices_heard(move m, reply),
         .Player(m) => a.player_heard(move m, ev, reply),
         .Stage { n, m } => if n == a.stage.n { a.stage_heard(move m, ev, reply) } else { a.quiet = true },
@@ -328,6 +334,8 @@ fn arrive(mut a: App) needs { Page } {
     a.field_leave()
     a.picker_leave()
     match a.route {
+        .Account => a.account = AccountPage {},
+        .Library { .. } => a.library_leave(),
         .Devices => a.devices_leave(),
         .Torrents { .. } => a.torrents_leave(),
         .Play { .. } | .Watch { .. } => a.player_leave(),
@@ -345,7 +353,7 @@ fn arrive(mut a: App) needs { Page } {
     }
 }
 
-fn has_header(a: App) -> bool { !(a.route is .Missing) && !a.route.is_player() }
+fn has_header(a: App) -> bool { !(a.route is .Missing | .Login) && !a.route.is_player() }
 
 /// Starts the page of the route, with nothing yet on it.
 fn mounted(mut a: App) needs { Page } {
@@ -362,7 +370,9 @@ fn mounted(mut a: App) needs { Page } {
         .Title { .. } => a.title_mounted(),
         .Torrents { .. } => a.torrents_mounted(),
         .Downloads => a.downloads_mounted(),
-        .Library => name_tab("Library · Drewh Movies"),
+        .Login => name_tab("Sign in · Drewh Movies"),
+        .Account => a.account_mounted(),
+        .Library { .. } => a.library_mounted(),
         .Devices => a.devices_mounted(),
         .Play { .. } | .Watch { .. } => a.player_mounted(),
         _ => {}
@@ -376,7 +386,9 @@ fn view(a: App) -> Vec<web.dom.Node> needs { Page } {
         .Title { id, .. } => title_view(a, id),
         .Torrents { query, everything } => torrents_view(a, query, everything),
         .Downloads => downloads_view(a),
-        .Library => collection_page(a, .Library, [box("movie-library", "flex flex-col gap-2", [])]),
+        .Login => login_view(a),
+        .Account => account_view(a),
+        .Library { .. } => library_view(a),
         .Devices => devices_view(a),
         .Play { .. } | .Watch { .. } => player_view(a),
         _ => box("main", "mx-auto flex min-h-dvh max-w-4xl flex-col items-start justify-center gap-2 px-page", [
@@ -488,7 +500,7 @@ pub fn start() -> u64 needs { web.js.Js } {
         let _ = web.js.GLOBAL.call("matchMedia", [web.js.text(NARROW)]).call("addEventListener", [web.js.text("change"), resized])
         a.remote_start()
         mounted(mut a)
-        a.casts_poll()
+        if !(a.route is .Login) { a.casts_poll() }
         draw(mut a)
         std.hot.box_new(move a)
     }
