@@ -2,18 +2,19 @@
 
 ## Handoff · 2026-12-26
 
-**The release image is published. Appbox still serves a placeholder.**
-Use a new release containing the [proxy trust fix](#1-verify-proxy-trust).
-Leave host Caddy running until the private deployment passes its checks and
-the owner approves cutover.
+**[Movies](https://movies.drewh.net) and [Jellyfin](https://tv.drewh.net)
+are live on Appbox.** Keep `CADDY_REPLICAS=1` for updates. The original
+`drew` administrator is linked. Host Caddy is installed but disabled for
+[rollback](#cut-over-from-host-caddy).
 
 | Area | Verified | Still open |
 | --- | --- | --- |
-| Repository | Local `main` and [GitHub `main`](https://github.com/drew-harris/dhmovies/commit/59efe00169b9ebdc57fef034aa69feab81ce2445) matched at `59efe00` (`mega removal`). | `main` was unprotected. Require PR CI before enabling automatic rollout. |
-| Release | Two successful **Publish Movies** runs. From Appbox, anonymous GHCR requests returned the manifest and image config. | Pull all layers on Appbox and run a release containing the proxy fix. |
-| VPS | Ubuntu 26.04 LTS, 4 vCPUs, 7.8 GiB RAM. `/srv` was empty. | Docker is absent. No Swarm, site, production accounts, updater or Swarm backups exist. |
-| Public edge | Both names resolve to Appbox. HTTP redirects to HTTPS. Movies returns the host Caddy placeholder (200). | TV TLS handshake fails because host Caddy only serves Movies. Both Appbox certificates are already on disk and match their names. |
-| Testing | Local Compose and a private Swarm with a simulated gateway passed HTTPS role checks. | Verify the Appbox gateway, recovery and remote playback on a physical TV. |
+| Repository | [Revision `8ecdf9d`](https://github.com/drew-harris/dhmovies/commit/8ecdf9d4c4d43b6adc744d51ebd0620caf250e0f) includes the proxy trust fix. | Require PR CI before enabling automatic rollout. |
+| Release | All three services have one healthy task. Movies matches the verified revision. | Preserve the proxy networks and peer port during updates. |
+| VPS | Ubuntu 26.04 LTS, Docker 29.1.3, Compose 2.40.3. An offline snapshot of application state was taken before cutover. | Full Swarm backups, tested restore and the updater are pending. |
+| Public edge | Both names redirect to HTTPS. The real gateway reached Caddy and a forced certificate reload succeeded. | Verify actual renewal and reboot recovery before removing host Caddy. |
+| [Peer port](#bittorrent-peer-port) | Movies accepts TCP and answers UDP DHT pings on 11692. DHT peers reported the same public port. | Measure incoming peers and throughput during an active download. |
+| Testing | Live anonymous, member and administrator API checks passed. The temporary member was removed and the administrator password rotated. | Test two-user playback on a physical TV. |
 
 ### Decisions to preserve
 
@@ -37,21 +38,19 @@ the owner approves cutover.
 
 ### Last verified image
 
-The [first run](https://github.com/drew-harris/dhmovies/actions/runs/51907929593)
-and [latest verified run](https://github.com/drew-harris/dhmovies/actions/runs/51909491777)
-both passed. [CI](../.github/workflows/ci.yml) runs on pull requests and is
+The [verified publish run](https://github.com/drew-harris/dhmovies/actions/runs/51985587009)
+passed. [CI](../.github/workflows/ci.yml) runs on pull requests and is
 called by [Publish Movies](../.github/workflows/publish.yml) on pushes to
 `main`. CI exports the exact tested release image. Only the fork's publish
 job has package write access. It pushes `sha-<full commit>` and promotes
 that image to `main` if the commit is still the branch head.
 
-Both tags resolved to this digest from Appbox. The Linux amd64 image config
-confirmed the revision and version `0.1.0-main.2.1`. This is a reference for
-reproducing the check; **select a new tested pair after the proxy fix**.
+Both tags had the same digest in the publish job. Appbox pulled it and
+verified the Linux amd64 revision and version `0.1.0-main.10.1`.
 
 ```bash
-export SHA=59efe00169b9ebdc57fef034aa69feab81ce2445
-export MOVIES_DIGEST=sha256:7af2b092351dee8e1a04f9a1892d21122f5c2088db6ad70b9ba2fb6cfc9f453f
+export SHA=8ecdf9d4c4d43b6adc744d51ebd0620caf250e0f
+export MOVIES_DIGEST=sha256:5828f43b7599c79aa7dda8861d85caf5bfcc7daa8948e1c09874289eac77e47b
 ```
 
 Before the admin routing change, local validation passed `make dev`,
@@ -62,7 +61,7 @@ covered browser provisioning, shared media, playback, limits, HTTPS,
 migration failure, backup and restore. CI passed the same stages on amd64.
 Run the builds sequentially on memory-constrained machines.
 
-### Verified locally since publication
+### Local verification
 
 The Swarm template and Compose rehearsal now use one HTTPS listener.
 `make dev`, `make smoke`, `make auth-test`, `make jellyfin-test` and
@@ -84,7 +83,7 @@ Client limits stayed separate, spoofed headers failed to bypass them and
 both applications enforced their HTTPS admin roles. Movies returned 503 for
 login while Jellyfin was down and recovered when it started. The local
 Docker VM required a named volume for SQLite because its bind mount was
-FUSE. Appbox still needs a local filesystem and a real gateway check.
+FUSE. Appbox passed the local filesystem checks below.
 
 ## Target architecture
 
@@ -98,16 +97,23 @@ movies.drewh.net ─┐                  ┌─ movies:47919
 tv.drewh.net ─────┘                  └─ jellyfin:8096
 ```
 
-Only Caddy publishes a port, using `mode: host` to preserve the gateway
-address. Movies and Jellyfin share the stack overlay and use one replica
+Caddy publishes TCP 443 in host mode to preserve the gateway address.
+Movies publishes only its BitTorrent listener, TCP and UDP 11692 in host
+mode. Appbox forwards this assigned combined port directly to the VPS.
+Peer traffic bypasses Caddy. The Movies HTTP API and Jellyfin stay on
+the overlays. The default overlay carries the Movies to Jellyfin API calls.
+The `web` overlay connects Caddy to Movies. Only Caddy and Jellyfin
+join the internal `tv_proxy` overlay. All three services use one replica
 each, with stop-first updates. Caddy blocks the Jellyfin setup wizard,
 Movies engine RPC, internal health checks, casting, ffmpeg and pairing.
 It passes admin requests to the applications for authorization.
 
 Appbox manages the certificates. The existing host Caddy 2.11.9 uses
 `/etc/caddy/Caddyfile` and a read-only bind for the Movies domain via
-`/etc/systemd/system/caddy.service.d/appbox.conf`. The active daily
-`caddy-appbox-reload.timer` reloads **host** Caddy. Swarm mounts each
+`/etc/systemd/system/caddy.service.d/appbox.conf`. The old host timer
+`caddy-appbox-reload.timer` is disabled. The daily
+`dhmovies-caddy-reload.timer` reloads the current healthy Swarm task
+via `/usr/local/sbin/dhmovies-caddy-reload`. Swarm mounts each
 domain directory directly, read-only. Keep the provider's renewal mechanism.
 Only the Appbox gateway may supply PROXY headers on the public listener.
 
@@ -130,6 +136,16 @@ Forwarding never grants local CLI access. Compose continues to use loopback
 without a secret. Never allowlist the gateway, a task IP or the shared
 overlay load balancer in Movies.
 
+For Jellyfin, set **Known Proxies** to the dedicated `tv_proxy` subnet
+(`10.242.0.0/28`), never the default overlay. Swarm can present its
+load balancer as the peer, and task addresses can change. Keep this subnet
+exclusive to the two services. On a new host check for conflicts before
+deploying, and change the subnet and the Jellyfin setting together if needed.
+After the wizard, enable remote access for the server and intended users,
+set the public HTTPS port to 443, and leave automatic port mapping off.
+Restart Jellyfin and verify a remote sign-in shows the client address
+even with client-supplied forwarding headers.
+
 Repeat these checks on a disposable stack when changing either side.
 
 1. Use two source addresses via a simulated gateway. Within one clock minute,
@@ -146,6 +162,25 @@ Repeat these checks on a disposable stack when changing either side.
    automatic port mapping. A simulated gateway does not verify remote TV access.
 
 ### 2. Prepare Appbox and verify the pull
+
+**Already initialized on Appbox.** Skip installation and Swarm initialization
+on this host. The site owner has Docker access. Docker uses separate bridge
+and overlay pools. A Docker systemd drop-in loads `/etc/docker/dhmovies-swarm.nft`
+before each daemon start to block non-loopback traffic to the single node's
+Swarm ports. Check with `sudo nft list table inet dhmovies_swarm`.
+
+SQLite WAL and integrity checks passed under `/srv`. Temporary Swarm tasks
+using the pinned images as `1000:1000` verified hardlinks, writable state,
+config and cache, read-only Jellyfin media, and access to both certificate
+pairs. The checks published no ports and left no services or test data.
+
+**Storage limit:** A write under `/srv` also consumed space on the smaller
+Appbox quota reported by `df -B1 /APPBOX_DATA`. Check both filesystems when
+setting download limits and leave room for other apps and backups.
+[Appbox requires independent backups](https://www.appbox.co/policies/terms-of-service).
+Confirm VPS disk retention before relying on it across a reinstall.
+
+#### Fresh node checklist
 
 Use the owner's Appbox SSH connection details over IPv4 for host maintenance.
 Keep credentials, private keys, site files and backups out of this public
@@ -174,6 +209,16 @@ repository.
 
 ### 3. Bootstrap once
 
+**Complete on Appbox.** Skip this section on the existing site. The wizard
+created the Jellyfin administrator `drew` and verified the integration key.
+The temporary container and network were removed. Jellyfin remote access
+was enabled after bootstrap on the dedicated proxy network.
+The Swarm proxy secret exists, the gateway matches host Caddy's trusted
+sender, and the pinned Caddy image validated the staged configuration
+with both certificate pairs offline.
+
+#### Fresh site only
+
 Use [scripts/deploy.py](../scripts/deploy.py) **only for `init` and
 `bootstrap`** on a fresh site as the non-root owner. `init` requires a
 version tag. The stack itself uses the paired digest. Bootstrap runs a
@@ -190,6 +235,8 @@ python3 -B scripts/deploy.py "$SITE" init \
   --image "ghcr.io/drew-harris/dhmovies:sha-${SHA:?}" \
   --movies movies.drewh.net --tv tv.drewh.net
 python3 -B scripts/deploy.py "$SITE" bootstrap
+install -d -m 0700 "$SITE/data/state"
+printf '11692\n' > "$SITE/data/state/listen.port"
 install -d -m 0700 "$SITE/caddy"
 install -m 0600 deploy/Caddyfile.swarm "$SITE/caddy/Caddyfile"
 # Once per site. Only the name goes into the deployment environment.
@@ -204,6 +251,22 @@ Jellyfin sees only `data/libraries` as read-only `/media`. Swarm ignores
 [resource limits](auth-testing.md#resource-limits) explicitly to the template.
 
 ## Render and deploy
+
+To render the live deployment on the manager, export the
+[verified SHA and digest](#last-verified-image). The live template matches
+this checkout. It includes the dedicated proxy networks and peer port added
+after the Movies image was built. Use it even when running the older image.
+In the same shell, run
+
+```bash
+cd "/srv/dhmovies/releases/${SHA:?}"
+export SITE=/srv/dhmovies/site
+export APPBOX_GATEWAY="$(ip -4 route show default | awk 'NR==1 {print $3}')"
+export MOVIES_PROXY_SECRET=dhmovies-proxy-v1
+export CADDY_REPLICAS=1
+test "$(cat "$SITE/data/state/listen.port")" = 11692 || exit 1
+docker stack config -c deploy/stack.yml
+```
 
 Run from the reviewed checkout on the Swarm manager. Supply the following
 as exported environment variables; `docker stack config` does not load a
@@ -231,16 +294,84 @@ GHCR package, log in with a read-only token and add `--with-registry-auth`
 to `stack deploy`. Deployment returns before tasks finish starting. Check
 replicas, actual container health and HTTPS before recording success.
 
+### BitTorrent peer port
+
+Keep `$SITE/data/state/listen.port` in backups. Movies reads it at startup
+and selects a random port if it is missing. If the Appbox assignment changes,
+back up the old file and stack, then change the saved number and both
+`target` and `published` values for TCP and UDP together. Restart Movies
+with the new mapping and verify the actual listeners. Restore the old file
+before rolling back the service. Changing `CADDY_REPLICAS` affects HTTPS
+only. For a completely private rehearsal omit the Movies port mappings too.
+
+```bash
+movies=$(docker ps -q --filter label=com.docker.swarm.service.name=dhmovies_movies)
+pid=$(docker inspect -f '{{.State.Pid}}' "$movies")
+docker service inspect dhmovies_movies --format '{{json .Endpoint.Ports}}'
+sudo nsenter -t "$pid" -n ss -lntu 'sport = :11692'
+```
+
+From outside Appbox, verify TCP with `nc -vz movies.drewh.net 11692`
+and UDP with a BitTorrent DHT ping. A successful UDP send alone does not
+confirm the return path.
+
+The 2026-12-26 change restarted only Movies. The previous stack and
+`listen.port` are in `$SITE/backups/pre-peer-port-11692-20261226`.
+Both downloads had already finished when the port opened.
+
+### Proxy credential rotation
+
 To rotate the proxy credential, create a new versioned secret with the
 bootstrap command above using a new name. Scale Caddy to zero, deploy both
 services with the new `MOVIES_PROXY_SECRET` and `CADDY_REPLICAS=0`, then
 restore Caddy once Movies is healthy. Record the new name for subsequent
 deployments and keep the old secret until the rollback window closes.
 
+### Private deployment verified on Appbox
+
+The first Jellyfin status check failed just after both tasks became healthy.
+It succeeded on retry without a restart. Confirm application connectivity
+before linking an administrator. To check the current deployment over SSH
+without redeploying, run
+
+```bash
+docker stack services dhmovies
+docker stack ps dhmovies
+movies=$(docker ps -q --filter label=com.docker.swarm.service.name=dhmovies_movies)
+docker exec "$movies" torrential jellyfin status
+docker exec "$movies" curl -fsS http://127.0.0.1:47919/healthz/imports
+```
+
+Private checks inside the Movies network namespace passed for sign-in,
+administrator access, cookie flags, anonymous and cross-origin rejection,
+logout and session invalidation. The embedded JavaScript, CSS, WebAssembly
+and font matched their content hashes. Neither app published a host port.
+The host Caddy placeholder was unchanged over HTTPS.
+
+These private checks preceded the public gateway and role tests below.
+
 ## Cut over from host Caddy
 
-1. Run the pipeline with `CADDY_REPLICAS=0`. When both apps are healthy,
-   link the original `drew` account by Jellyfin ID:
+**Complete on Appbox.** The gateway address matched the configured sender.
+Jellyfin reported the simulated client in the private rehearsal and a public
+client address through the live gateway. Both apps passed the public role
+checks. Login with the rotated password succeeded in both apps. The initial
+password file and temporary member were removed.
+
+For emergency rollback on this host, run
+`sudo /usr/local/sbin/dhmovies-edge-rollback`. This disables the Swarm
+reload timer, scales Swarm Caddy to zero, and brings back the previous host
+service and timer. The web apps become private, but the BitTorrent port
+remains published. The old host service
+only serves the Movies placeholder. The host configuration and offline
+snapshot are in the site's `backups/pre-cutover-20261226` directory.
+The snapshot predates password rotation and is not a full site backup.
+
+### Fresh cutover checklist
+
+1. **Already complete on Appbox.** For a fresh site, run the pipeline with
+   `CADDY_REPLICAS=0`. When both apps are healthy and Jellyfin status
+   succeeds, link the original `drew` account by Jellyfin ID:
 
    ```bash
    movies=$(docker ps -q --filter label=com.docker.swarm.service.name=dhmovies_movies)
@@ -248,7 +379,7 @@ deployments and keep the old secret until the rollback window closes.
    docker exec "$movies" torrential admin bootstrap drew
    ```
 
-2. Check the Appbox certificate mounts under `/etc/ssl/domains/`. Save the
+2. After owner approval, check the Appbox certificate mounts under `/etc/ssl/domains/`. Save the
    host Caddyfile and systemd drop-in. Stop and disable `caddy-appbox-reload.timer`
    and `caddy.service` to free 443. Set `export CADDY_REPLICAS=1` and run
    the same pipeline. On failure scale `dhmovies_caddy` to zero, wait for
