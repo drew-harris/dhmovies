@@ -14,7 +14,7 @@ fn pressed(key: str, code: f64, meta: bool, on: bool) -> Did needs { Page, web.j
     ])
     let a = App {
         page: web.dom.mount(web.js.UNDEFINED), sheets: web.dom.mount(web.js.UNDEFINED), slots: web.dom.Slots.new(), net: web.net.Net.new(),
-        tv: false, draft: 0, local: true, href: "", route: .Watch { target: "a", file: .None },
+        tv: false, draft: 0, href: "", route: .Watch { target: "a", file: .None },
     }
     a.stage.on = on
     a.player_key(event)

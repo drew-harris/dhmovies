@@ -11,7 +11,9 @@ pub enum Link {
 }
 
 @derive(Copy)
-pub enum JobsMsg { Said, Erred }
+pub enum JobsMsg { Said, Erred, Retry, Warn }
+
+const FIRST_RETRY_MS: f64 = 1000.0
 
 pub struct Jobs {
     link: Link = .Connecting
@@ -23,6 +25,10 @@ pub struct Jobs {
     turns: Vec<u64> = []
     source: Option<web.js.Val> = .None
     slots: Vec<u32> = []
+    retry: Option<Timer> = .None
+    retry_ms: f64 = FIRST_RETRY_MS
+    warning: Option<Timer> = .None
+    probe: u32 = 0
 }
 
 pub fn App.jobs_follow(mut a: App) needs { Page } {
@@ -35,22 +41,38 @@ pub fn App.jobs_follow(mut a: App) needs { Page } {
     a.jobs.slots = [heard, lost]
 }
 
-/// The downloads stay, for the page that follows them next.
-pub fn App.jobs_stop(mut a: App) needs { Page } {
+fn App.jobs_close(mut a: App) needs { Page } {
     if a.jobs.source is .Some(source) {
         let _ = source.call("close", [])
         source.release()
         for slot in a.jobs.slots { a.slots.drop(slot) }
         a.jobs.source = .None
-        a.notice_rest()
-        a.jobs.link = .Connecting
     }
+}
+
+fn App.jobs_clear_retry(mut a: App) needs { Page } {
+    a.clear(a.jobs.retry)
+    a.jobs.retry = .None
+    a.jobs.retry_ms = FIRST_RETRY_MS
+    a.clear(a.jobs.warning)
+    a.jobs.warning = .None
+    a.stop(a.jobs.probe)
+    a.jobs.probe = 0
+}
+
+/// The downloads stay, for the page that follows them next.
+pub fn App.jobs_stop(mut a: App) needs { Page } {
+    a.jobs_close()
+    a.jobs_clear_retry()
+    a.notice_rest()
+    a.jobs.link = .Connecting
 }
 
 fn App.link_is(mut a: App, now: Link) needs { Page } {
     let was = a.jobs.link
     if was == now { return }
     a.jobs.link = now
+    if now == Link.Live { a.jobs_clear_retry() }
     if a.route.is_player() { return }
     if was == Link.Live { a.notice_rest() }
     if was == Link.Lost { a.notice_mounted() }
@@ -128,12 +150,27 @@ pub fn App.jobs_heard(mut a: App, m: JobsMsg, ev: web.js.Val) needs { Page } {
         },
         .Erred => {
             if a.jobs.link != Link.Lost {
-                a.quiet = false
+                // Give a brief interruption time to heal before showing the banner.
+                a.jobs.warning = a.after(5000.0, .Jobs(.Warn))
                 a.link_is(.Lost)
             }
-            // The browser gives up on a stream the engine refused, which it does once a device is removed.
-            // The answer to this then sends it to the page that pairs it again.
-            if a.jobs.source is .Some(source) { if source.get_number("readyState") == 2.0 { let _ = a.ask_on("/api/me", "", .Idle) } }
+            // EventSource reconnects on its own unless CLOSED, e.g. after a proxy 502.
+            // Check for a 401 separately, since the error event has no HTTP status.
+            if a.jobs.source is .Some(source) && source.get_number("readyState") == 2.0 {
+                a.jobs_close()
+                a.stop(a.jobs.probe)
+                a.jobs.probe = a.ask("/api/me", .Idle)
+                a.jobs.retry = a.after(a.jobs.retry_ms, .Jobs(.Retry))
+                a.jobs.retry_ms = std.f64.min(30000.0, a.jobs.retry_ms * 2.0)
+            }
+        }
+        .Retry => {
+            a.jobs.retry = .None
+            a.jobs_follow()
+        }
+        .Warn => {
+            a.jobs.warning = .None
+            a.quiet = false
         }
     }
 }

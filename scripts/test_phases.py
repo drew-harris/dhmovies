@@ -136,6 +136,57 @@ print('kept',c.execute('select by_hand from plays').fetchall())
             conn.close()
 
 
+def stream_recovery(stack, browser):
+    page = browser.new_page(base_url="http://" + stack.address)
+    key, value = stack.admin.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    page.clock.install(time="2026-01-01T00:00:00Z")
+    page.clock.pause_at("2026-01-01T00:01:00Z")
+    # The app asks for the version when it receives a live snapshot.
+    with page.expect_request("**/api/version"):
+        page.goto("/")
+    warning = page.locator("header [role=status]")
+    downloads = page.get_by_role("link", name="Downloads", exact=True)
+    search = page.get_by_role("link", name="Search", exact=True)
+
+    # A proxy outage can take out both EventSource and the session probe.
+    page.route("**/api/events", lambda route: route.fulfill(status=502))
+    page.route("**/api/me", lambda route: route.fulfill(status=502))
+    with page.expect_request("**/api/me"):
+        downloads.click()
+    for delay in (1000, 2000):
+        with page.expect_request("**/api/me"):
+            page.clock.fast_forward(delay)
+        expect(warning).to_be_hidden()
+    page.clock.fast_forward(2000)
+    expect(warning).to_have_text("Connection lost. Reconnecting…")
+    page.unroute("**/api/events")
+    with page.expect_request("**/api/version"):
+        page.clock.fast_forward(2000)
+    expect(warning).to_be_hidden()
+
+    # Leaving a page during backoff must cancel its retry and warning.
+    page.route("**/api/events", lambda route: route.fulfill(status=502))
+    with page.expect_request("**/api/me"):
+        search.click()
+    page.unroute("**/api/events")
+    with page.expect_request("**/api/version"):
+        downloads.click()
+    events = []
+    page.on("request", lambda r: events.append(r.url) if r.url.endswith("/api/events") else None)
+    page.clock.fast_forward(10000)
+    expect(warning).to_be_hidden()
+    assert not events, events
+
+    page.unroute("**/api/me")
+    page.route("**/api/me", lambda route: route.fulfill(status=401))
+    page.route("**/api/events", lambda route: route.fulfill(status=401))
+    search.click()
+    page.wait_for_url("/login")
+    page.close()
+    print("Passed: event stream backoff, delayed warning, recovery, navigation and session expiry")
+
+
 def mobile_navigation(page):
     nav = page.get_by_role("navigation", name="Main")
     toggle = nav.get_by_role("button", name="Main menu")
@@ -714,6 +765,7 @@ def exercise(compose, data):
     stack = Stack(compose, data)
     with sync_playwright() as automation:
         browser = automation.chromium.launch(channel="chrome")
+        stream_recovery(stack, browser)
         passwords = accounts(stack, browser)
         phase = int(sys.argv[1])
         if phase == 5:
