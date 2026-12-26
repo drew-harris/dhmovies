@@ -121,7 +121,11 @@ fn Devices.import_movie(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest
         c.refresh()?
         d.progress(m.remote,r,"scanning")?
     }
-    if c.movie(m.remote,m.movies,path)? is .Some(item) { d.progress(m.remote,r,"available","",item)? }
+    if c.movie(m.remote,m.movies,path)? is .Some(item) {
+        d.execute("INSERT OR REPLACE INTO media_items(target,item) SELECT target,?4 FROM media_links WHERE user_id=?1 AND job=?2 AND video=?3 AND file_index=video",
+            [val(m.remote),val(r.id),.Int(r.file.to_i64()),val(item)])?
+        d.progress(m.remote,r,"available","",item)?
+    }
 }
 
 fn Devices.cycle(d: Devices, ctx: daemon.Ctx, tick: u64, retain: i64) needs { Importing } fails { core.Error } {

@@ -319,7 +319,7 @@ def imports(stack, browser, passwords, alice, bob, movie):
     assert stack.wait_stage(alice, "available")["item"] == item["item"]
     assert video.stat().st_nlink == 3
     print("Passed: outage recovery, private Jellyfin playback, one inode, subtitles, retry and browser link")
-    return video, other, b, second
+    return video, other, b, second, item["item"]
 
 
 def eventually(condition, description, timeout=45):
@@ -331,7 +331,7 @@ def eventually(condition, description, timeout=45):
     raise AssertionError(description)
 
 
-def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
+def cleanup(stack, browser, alice, bob, movie, video, other, token, second, first_id):
     source, = (stack.data / "data/data/plays").rglob(video.name)
     assert source.samefile(video)
     source.unlink()
@@ -363,8 +363,12 @@ def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
     row.get_by_role("button", name="Replace").click()
     expect(page.locator("#library li")).to_have_count(1)
     page.close()
+    def unlisted(item):
+        return not stack.jf.request("/Items?recursive=true&ids=" + item, token=stack.key)["Items"]
+
+    eventually(lambda: unlisted(first_id), "remove Alice's Jellyfin entry", 10)
+    assert not video.parent.exists()
     stack.restart()
-    eventually(lambda: not video.exists(), "remove Alice's link")
     assert other.samefile(source) and source.stat().st_nlink == 2
     stack.playback(second["item"], token)
     stack.manage("disable", id=identity)
@@ -376,8 +380,13 @@ def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
     eventually(lambda: "alice" not in stack.members(), "resume account deletion")
     eventually(lambda: not list(video.parent.parent.rglob("*.mp4")), "finish private cleanup")
     stack.playback(second["item"], token)
+    # A nonempty directory must survive, and a scan must still retire the missing movie.
+    keep = other.parent / "notes.txt"
+    keep.write_text("keep")
     stack.call("/api/requests/cancel", {"id": movie["id"], "file": movie["file"]}, bob)
     stack.restart()
+    eventually(lambda: unlisted(second["item"]), "rescan Bob's nonempty movie folder")
+    assert keep.read_text() == "keep"
     try:
         eventually(lambda: not other.exists() and not source.exists(), "release last source and link", 25)
     except AssertionError:

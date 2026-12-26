@@ -156,9 +156,11 @@ old release and click **Replace**. Confirm the titles before proceeding.
 An administrator can preview the impact of deleting an account under
 **Account → Administration → Preview deletion**.
 
-After the last permanent request is released, the worker removes only the
-recorded library paths whose file identities still match. It refreshes
-Jellyfin and retries interrupted cleanup. The default retention period for
+When a user removes a movie, the worker unlinks only that user's recorded
+files whose identities still match. It removes the empty movie folder and
+asks Jellyfin to delete the item if its only source matches the removed path.
+Other versions, nonempty folders and uncertain matches trigger a library scan.
+The worker retries interrupted cleanup. The default retention period for
 the shared source is five minutes (`DREWH_RETAIN_SECONDS=300`). Active
 playback, other requests and manually kept jobs are protected. The engine
 does not upload to peers. It deletes managed playback folders directly
