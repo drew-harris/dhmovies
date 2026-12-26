@@ -717,7 +717,7 @@ fn web_hears_own(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.S
 test "title web: a play says to hear a film in its own language" {
     provide { std.sys.Host, std.os.Libc, host.NetworkCalls, assets.Carried, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake, Nowhere, NoWeb, daemon.fake.Films(true), NoSubtitles } {
         searching(night_search(), { made_up => provide { Disk.Fake(plenty()), daemon.fake.Scripts(made_up) } {
-            rigged(GI, { root, swarm => serve(root, Setting {}, swarm, Exposure {}, { r, ctx => went(try { web_hears_own(r, ctx, swarm, made_up)? }) })? })?
+            rigged(GI, { root, swarm => serve(root, Setting { timing: NIGHT_FALLBACK_TIMING }, swarm, Exposure {}, { r, ctx => went(try { web_hears_own(r, ctx, swarm, made_up)? }) })? })?
         } })?
     }
 }
