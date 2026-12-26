@@ -194,6 +194,16 @@ def main(command):
             "blood test pkg/core pkg/web pkg/search pkg/torrents pkg/host pkg/tui pkg/fetch pkg/jellyfin pkg/auth pkg/library")
     elif command in ("jellyfin-status", "jellyfin-users", "jellyfin-libraries"):
         compose("exec", "-T", "movies", "torrential", "jellyfin", command.split("-")[1])
+    elif command == "dev-check":
+        # Own the stack for this check only. Never tear down an existing
+        # project, including stopped services or an optional profile.
+        if compose("--profile", "prowlarr", "ps", "--all", "-q", capture=True):
+            sys.exit("This checkout already has containers. Use make dev and make smoke.")
+        try:
+            main("dev")
+            smoke()
+        finally:
+            main("down")
     elif command == "status":
         status()
     elif command == "logs":
