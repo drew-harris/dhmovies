@@ -37,6 +37,7 @@ jobs:
           MOVIES_DIGEST: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         run: docker stack config -c deploy/stack.yml | docker stack config -c - >/dev/null
       - run: python3 -B scripts/test_ci_plan.py
+      - run: python3 -B scripts/test_shepherd.py
       - name: Select suites
         id: plan
         env:

@@ -77,9 +77,17 @@ services:
   movies:
     <<: *service
     networks: [default, web]
-    image: "ghcr.io/drew-harris/dhmovies@${MOVIES_DIGEST:?Set the tested sha256 digest}"
+    # Pin manual deployments. Shepherd checks the tag preceding the digest.
+    image: "ghcr.io/drew-harris/dhmovies:main@${MOVIES_DIGEST:?Set the tested sha256 digest}"
     command: ["engine", "run", "--server"]
-    deploy: *deploy
+    deploy:
+      <<: *deploy
+      labels:
+        net.drewh.shepherd: movies
+      update_config:
+        order: stop-first
+        failure_action: rollback
+        monitor: 90s
     secrets: [movies-proxy]
     # Appbox forwards this combined port unchanged. Match /data/state/listen.port.
     ports:

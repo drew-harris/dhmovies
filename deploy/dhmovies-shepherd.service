@@ -1,0 +1,13 @@
+[Unit]
+Description=Check the published Movies image with Shepherd
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=appbox
+UMask=0077
+WorkingDirectory=/srv/dhmovies/ops/shepherd
+ExecStart=/usr/bin/flock -n /srv/dhmovies/site/.operation.lock /bin/bash ./shepherd.sh
+TimeoutStartSec=10min

@@ -9,9 +9,9 @@ are live on Appbox.** Keep `CADDY_REPLICAS=1` for updates. The original
 
 | Area | Verified | Still open |
 | --- | --- | --- |
-| Repository | [Revision `8ecdf9d`](https://github.com/drew-harris/dhmovies/commit/8ecdf9d4c4d43b6adc744d51ebd0620caf250e0f) includes the proxy trust fix. | Require PR CI before enabling automatic rollout. |
-| Release | All three services have one healthy task. Movies matches the verified revision. | Preserve the proxy networks and peer port during updates. |
-| VPS | Ubuntu 26.04 LTS, Docker 29.1.3, Compose 2.40.3. An offline snapshot of application state was taken before cutover. | Full Swarm backups, tested restore and the updater are pending. |
+| Repository | [Revision `8ecdf9d`](https://github.com/drew-harris/dhmovies/commit/8ecdf9d4c4d43b6adc744d51ebd0620caf250e0f) includes the proxy trust fix. | Keep required checks on changes to the publish workflow. |
+| Release | All three services have one healthy task. Shepherd tracks the published Movies image. | Preserve the proxy networks and peer port during updates. |
+| VPS | Ubuntu 26.04 LTS, Docker 29.1.3, Compose 2.40.3. An offline snapshot of application state was taken before cutover. | Full off-host backups and a tested site restore are pending. |
 | Public edge | Both names redirect to HTTPS. The real gateway reached Caddy and a forced certificate reload succeeded. | Verify actual renewal and reboot recovery before removing host Caddy. |
 | [Peer port](#bittorrent-peer-port) | Movies accepts TCP and answers UDP DHT pings on 11692. DHT peers reported the same public port. | Measure incoming peers and throughput during an active download. |
 | Testing | Live anonymous, member and administrator API checks passed. The temporary member was removed and the administrator password rotated. | Test two-user playback on a physical TV. |
@@ -27,16 +27,16 @@ are live on Appbox.** Keep `CADDY_REPLICAS=1` for updates. The original
   installers, NAS templates and upstream release jobs were removed. The
   [fixtures](../pkg/README.md) moved to `tests/fixtures/`. Keep in-app
   upstream updates off.
-- GitHub tests and publishes. Appbox will pull by digest and run the same
-  [stack command](#render-and-deploy) for installs and updates. Keep the
-  reviewed template and Caddyfile on the node. No SSH key in Actions.
+- GitHub tests and publishes. [Shepherd](#automatic-updates-and-recovery)
+  updates only the Movies image. Use the [stack command](#render-and-deploy)
+  for initial setup and reviewed configuration changes. No SSH key in Actions.
 - **Admin access uses the normal HTTPS sites.** Sign in to Movies and open
   **Account**, or sign in to Jellyfin and open **Dashboard**. Each application
   enforces its own administrator role. No SSH forwarding, separate listener
   or browser DNS overrides. This decision postdates `59efe00`; use the
   updated proxy configuration and tests when preparing the deployment.
 
-### Last verified image
+### Published images
 
 The [verified publish run](https://github.com/drew-harris/dhmovies/actions/runs/51985587009)
 passed. [CI](../.github/workflows/ci.yml) runs on pull requests and is
@@ -45,13 +45,19 @@ called by [Publish Movies](../.github/workflows/publish.yml) on pushes to
 job has package write access. It pushes `sha-<full commit>` and promotes
 that image to `main` if the commit is still the branch head.
 
-Both tags had the same digest in the publish job. Appbox pulled it and
-verified the Linux amd64 revision and version `0.1.0-main.10.1`.
+On the manager, inspect the actual running release before a manual redeploy.
+A previously saved render can point to an older release after a Shepherd update.
 
 ```bash
-export SHA=8ecdf9d4c4d43b6adc744d51ebd0620caf250e0f
-export MOVIES_DIGEST=sha256:5828f43b7599c79aa7dda8861d85caf5bfcc7daa8948e1c09874289eac77e47b
+movies=$(docker ps -q --filter label=com.docker.swarm.service.name=dhmovies_movies)
+export SHA="$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$movies")"
+ref=$(docker service inspect dhmovies_movies -f '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
+export MOVIES_DIGEST="${ref##*@}"
+printf '%s %s\n' "$SHA" "$MOVIES_DIGEST"
 ```
+
+For a fresh installation, use the revision and digest from the same successful
+[Publish Movies run](https://github.com/drew-harris/dhmovies/actions/workflows/publish.yml).
 
 Before the admin routing change, local validation passed `make dev`,
 `make smoke`, `make test` (1,517 passed,
@@ -252,14 +258,12 @@ Jellyfin sees only `data/libraries` as read-only `/media`. Swarm ignores
 
 ## Render and deploy
 
-To render the live deployment on the manager, export the
-[verified SHA and digest](#last-verified-image). The live template matches
-this checkout. It includes the dedicated proxy networks and peer port added
-after the Movies image was built. Use it even when running the older image.
-In the same shell, run
+Run from a reviewed checkout on the manager. Before a manual change, stop
+`dhmovies-shepherd.timer` if installed and wait for any active run to finish.
+Select the [image revision and digest](#published-images). The checkout for
+the stack template may differ from the running application revision.
 
 ```bash
-cd "/srv/dhmovies/releases/${SHA:?}"
 export SITE=/srv/dhmovies/site
 export APPBOX_GATEWAY="$(ip -4 route show default | awk 'NR==1 {print $3}')"
 export MOVIES_PROXY_SECRET=dhmovies-proxy-v1
@@ -280,7 +284,7 @@ Compose `.env` automatically. Keep credentials out of the rendered YAML.
 | `MOVIES_DIGEST` | `sha256:` plus the 64 hex digits published for the tested `ghcr.io/drew-harris/dhmovies` image |
 | `CADDY_REPLICAS` | `0` for bootstrap, `1` at cutover and for every normal update |
 
-Use the [Swarm deployment script](../scripts/deploy_swarm.sh) for both the first install and updates.
+Use the [Swarm deployment script](../scripts/deploy_swarm.sh) for the first install and manual updates. It shares a lock with Shepherd.
 
 ```bash
 scripts/deploy_swarm.sh
@@ -292,7 +296,7 @@ Use `docker stack config -c deploy/stack.yml` alone to preview. For a private
 GHCR package, log in with a read-only token and add `--with-registry-auth`
 to `scripts/deploy_swarm.sh`. The script waits for convergence, then
 [configures Subtitle Extract](../scripts/subtitles.py) in the running Jellyfin
-service. Check replicas, container health and HTTPS before recording success.
+service. Check replicas, container health and HTTPS before restarting the timer.
 
 ### Embedded subtitles
 
@@ -440,26 +444,56 @@ API responses directly; hiding a menu is insufficient.
 
 ## Automatic updates and recovery
 
-**Planned.** The current stack has three services. The Compose monitor and
-maintenance jobs do not run in Swarm. Establish a manual backup and tested
-restore before automating updates.
+The Appbox manager checks GHCR five minutes after each check finishes.
+The [timer](../deploy/dhmovies-shepherd.timer) starts a
+[one-shot service](../deploy/dhmovies-shepherd.service) as the site owner.
+The [guard script](../deploy/shepherd.sh) skips unchanged digests and
+requires exactly one healthy, opted-in service, `dhmovies_movies`.
+It pre-pulls the image and uses SQLite online backup to save and check
+the Movies database, alongside the previous image reference and peer port.
+Backups are local under `$SITE/backups/shepherd-*`. Monitor disk space
+and retain independent backups of media, configuration, secrets and Jellyfin.
 
-- Add a five-minute systemd timer on Appbox. Swarm does not watch GHCR tags.
-  Resolve `:main` to a digest, verify the publisher and revision, and skip
-  unchanged or previously failed digests. Keep the deployed template on the
-  VPS; review changes to it and the Caddyfile separately. GitHub needs no
-  server SSH key.
-- Under one lock, pre-pull the candidate, keep the previous rendered plan
-  and take an offline backup. Adapt [`deploy/ops.py`](../deploy/ops.py) to
-  use `$SITE/data/state` for `/state` and the existing configuration,
-  Jellyfin, secrets and backups directories. Scale both writers down and
-  wait for exit before copying databases. Compose's named state volume is
-  unrelated. Back up media separately with hardlinks preserved.
-- Export the new digest and run the deployment script with `CADDY_REPLICAS=1`.
-  Check health, Jellyfin access, disk space and failed imports (the latter
-  via `/healthz/imports` inside Movies). Notify on failure. Test that one
-  push updates the running digest and the next timer tick does nothing.
-- If an upgrade fails, pause the timer. Swarm rollback cannot undo a database
-  migration. Keep writers stopped, restore the matching backup if needed,
-  then redeploy the saved YAML with `docker stack deploy -c - dhmovies < previous.yml`.
-  Rehearse recovery on disposable data before enabling unattended updates.
+[Shepherd v1.8.1](https://github.com/containrrr/shepherd/tree/v1.8.1) runs
+once per change with the service label filter. Keep `:main@sha256:…` in the
+Movies service definition. The digest pins a manual deployment and Shepherd
+uses the tag to resolve updates. Movies restarts briefly, even if in use.
+The timer does not deploy repository files, plugins, Caddy or Jellyfin.
+Review those separately. A tag change during the check can cause a digest
+mismatch, which leaves the rollout pending for review.
+
+### Install on the Appbox manager
+
+After the production stack has converged, run as `appbox` from the reviewed
+checkout. The timer is independent of the stack and should stay off during
+bootstrap. The Docker socket grants manager access even with a read-only
+mount. Review and pin the Shepherd image before changing versions.
+
+```bash
+ops=/srv/dhmovies/ops/shepherd
+install -d -m 0700 "$ops"
+install -m 0600 deploy/shepherd.sh "$ops/"
+docker pull "$(sed -n 's/^shepherd=//p' deploy/shepherd.sh)"
+sudo install -m 0644 deploy/dhmovies-shepherd.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dhmovies-shepherd.timer
+systemctl list-timers --all dhmovies-shepherd.timer
+sudo journalctl -u dhmovies-shepherd.service -n 20
+```
+
+### Pause and recover
+
+1. Run `sudo systemctl stop dhmovies-shepherd.timer`. Let an in-flight
+   update finish. Inspect the journal and `docker service ps dhmovies_movies`.
+2. Swarm attempts to roll back a failed Movies task during its 90-second
+   update monitor. The guard also checks the resulting image, health,
+   Jellyfin connectivity and failed imports. A failed post-check blocks
+   subsequent updates without undoing a database migration. The file
+   `/srv/dhmovies/ops/shepherd/pending` points to the pre-update snapshot.
+3. If recovery requires an older schema, stop Movies, preserve the current
+   state, restore the matching database with the old WAL and SHM files
+   set aside, invalidate restored sessions, then deploy its matching image.
+   Review writes and file changes since the snapshot before restoring.
+4. Verify the service is healthy, the Swarm update is complete and the
+   published tag is safe before removing `pending` and restarting the timer.
+   A tag that still points to a bad build will otherwise be tried again.
