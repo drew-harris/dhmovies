@@ -112,7 +112,7 @@ fn reads(text: str) -> str {
 fn proxied(p: Peer, host: str, by: Option<str>) -> Peer {
     let line = match by { .Some(from) => "X-Forwarded-For: $from\r\n", .None => "" }
     match request_of("GET /api/jobs HTTP/1.1\r\nHost: $host\r\n$line\r\n") {
-        .Some(r) => p.of_request(r, addressing(.None, false, .Some("https://tv.example.com"))),
+        .Some(r) => p.of_request(r, addressing(.None, false, .Some("https://tv.example.com")), .None),
         .None => p,
     }
 }
@@ -130,8 +130,64 @@ test "a request a local proxy forwards comes from the network and never from thi
     // The web app on this machine.
     assert proxied(here, "127.0.0.1:47919", .None) == .Loopback
     let phone: Peer = .Network { local: ip("192.168.1.23"), remote: ip("192.168.1.40") }
-    // Only a local proxy is believed.
+    // With no proxy secret only a local proxy is believed.
     assert proxied(phone, "tv.example.com", .Some("6.6.6.6")) == phone
+}
+
+fn swarm_peer(p: Peer, headers: str, proxy: Option<str>) -> Peer {
+    let r = request_of("POST /engine HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n$headers\r\n") ?? return .Loopback
+    p.of_request(r, addressing(.None, true, .None), proxy)
+}
+
+test "only authenticated proxy requests change a network peer and never grant local access" {
+    let local = ip("10.0.1.2")
+    let first: Peer = .Network { local, remote: ip("10.0.1.3") }
+    let replacement: Peer = .Network { local, remote: ip("10.0.1.4") }
+    let token = "ab".repeat(32)
+    let proxy: Option<str> = .Some(auth.digest(token))
+    let credential = "X-Movies-Proxy: $token\r\n"
+    let forwarded = "X-Forwarded-For: 198.51.100.4\r\n"
+    let client: Peer = .Network { local, remote: ip("198.51.100.4") }
+    assert swarm_peer(first, "$credential$forwarded", proxy) == client
+    assert swarm_peer(replacement, "$credential$forwarded", proxy) == client
+    assert swarm_peer(first, "$credential$forwarded", .None) == first
+    assert swarm_peer(first, "$credential$forwarded", .Some(auth.digest("cd".repeat(32)))) == first
+    for headers in [
+        forwarded.clone(), credential.clone(), "$credential$credential$forwarded", "$credential$forwarded$forwarded",
+        "${credential}X-Forwarded-For: unknown\r\n", "${credential}X-Forwarded-For: 198.51.100.4, 203.0.113.9\r\n",
+    ] { assert swarm_peer(first, headers, proxy) == first }
+    for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "2001:db8::7"] {
+        let peer = swarm_peer(first, "${credential}X-Forwarded-For: $addr\r\n", proxy)
+        assert peer == .Network { local, remote: canonical(ip(addr)) }
+    }
+}
+
+test "the proxy secret separates client attempt limits and invalid configuration fails closed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, host.NetworkCalls } {
+        let dir = std.r#test.TempDir.with_prefix("proxy")?
+        defer dir.close()?
+        let path = "${dir.path()}/secret"
+        let env = daemon.Env.of([("DREWH_PROXY_SECRET_FILE", path.clone())])
+        assert proxy_digest(daemon.Env.of([]))?.is_none()
+        assert (try proxy_digest(env)) is .Err(_)
+        for invalid in ["", "abc", "z".repeat(64)] {
+            std.sys.Fs.write(path, std.bytes.of_str(invalid))?
+            assert (try proxy_digest(env)) is .Err(_)
+        }
+        let key = "ab".repeat(32)
+        std.sys.Fs.write(path, std.bytes.of_str("$key\n"))?
+        let proxy = proxy_digest(env)?
+        let db = daemon.Db.connect("${dir.path()}/state.db")?
+        let devices = daemon.devices.Devices.open(db, daemon.Exposure { server: true })?
+        defer devices.close()
+        let peer: Peer = .Network { local: ip("10.0.1.2"), remote: ip("10.0.1.3") }
+        let headers = "X-Movies-Proxy: $key\r\nX-Forwarded-For: "
+        let a = swarm_peer(peer, "${headers}198.51.100.1\r\n", proxy)
+        let b = swarm_peer(peer, "${headers}198.51.100.2\r\n", proxy)
+        for _ in 0..10u64 { assert devices.attempt(a.ip(), 600) }
+        assert !devices.attempt(a.ip(), 600)
+        assert devices.attempt(b.ip(), 600)
+    }
 }
 
 fn asked(header: Option<str>, size: u64) -> str {

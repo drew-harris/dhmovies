@@ -314,6 +314,7 @@ fn engine(plan: Plan, signals: std.sys.SignalWatcher, torrents: |Hub, std.sync.C
 
 fn engine_on(plan: Plan, signals: std.sys.SignalWatcher, conns: Connections, hub: std.sync.Shared<Hub>, torrents: |Hub, std.sync.Channel<()>| -> () from {}) -> u8
     needs { Running, Disk, Finder, Subtitles, Torrents, search.Web, daemon.titles.Catalog } fails { core.Error } {
+    let proxy_digest = daemon.http.proxy_digest(plan.env)?
     let devices = daemon.devices.Devices.on(conns.open(), conns.db, plan.settings.exposure,plan.config.limits)?
     errdefer devices.close()
     let bound: Result<daemon.http.Listener, std.sys.IoError> = try daemon.http.bind(plan.ports, devices.reach().0)
@@ -330,6 +331,7 @@ fn engine_on(plan: Plan, signals: std.sys.SignalWatcher, conns: Connections, hub
     let casts = daemon.cast.Casts.new(plan.find, port)?
     let installs = daemon.ffmpeg.fetch.Fetch.from_env(plan.env, plan.settings.fetch_ffmpeg)
     let ctx = Ctx {
+        proxy_digest,
         accounts: daemon.devices.accounts(plan.settings.jellyfin, plan.env),
         hub: hub.share(), machine: std.sync.Shared.new(Detector.new(plan.config.default_dir)), version: plan.env.version(), preferred: .File(plan.paths.clone()), http_port: port,
         assets: daemon.web.carried(), media: daemon.media.State.new(), web: daemon.web.State.new(), titles,

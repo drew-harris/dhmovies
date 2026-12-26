@@ -3,7 +3,7 @@
 ## Handoff · 2026-12-26
 
 **The release image is published. Appbox still serves a placeholder.**
-Start with [proxy trust and a disposable Swarm test](#1-fix-and-test-proxy-trust).
+Use a new release containing the [proxy trust fix](#1-verify-proxy-trust).
 Leave host Caddy running until the private deployment passes its checks and
 the owner approves cutover.
 
@@ -13,7 +13,7 @@ the owner approves cutover.
 | Release | Two successful **Publish Movies** runs. From Appbox, anonymous GHCR requests returned the manifest and image config. | Pull all layers on Appbox and run a release containing the proxy fix. |
 | VPS | Ubuntu 26.04 LTS, 4 vCPUs, 7.8 GiB RAM. `/srv` was empty. | Docker is absent. No Swarm, site, production accounts, updater or Swarm backups exist. |
 | Public edge | Both names resolve to Appbox. HTTP redirects to HTTPS. Movies returns the host Caddy placeholder (200). | TV TLS handshake fails because host Caddy only serves Movies. Both Appbox certificates are already on disk and match their names. |
-| Testing | Local Compose passed. The initial Swarm template rendered, a disposable zero-replica stack deployed, and Caddy routed to mock backends. | Run real tasks together, verify admin roles over HTTPS, test recovery and verify remote playback on a physical TV. |
+| Testing | Local Compose and a private Swarm with a simulated gateway passed HTTPS role checks. | Verify the Appbox gateway, recovery and remote playback on a physical TV. |
 
 ### Decisions to preserve
 
@@ -77,7 +77,14 @@ The updated Swarm template rendered with Caddy at zero and one replica.
 An isolated Caddy 2.11.9 test with a simulated PROXY header and mock
 backends verified TLS, admin routing, replacement of client-supplied
 forwarding headers and blocking of setup, engine and health routes.
-The real Swarm overlay and Appbox gateway still need the checks below.
+A disposable single-node Swarm subsequently ran all three services with a
+simulated PROXY sender, test certificates and no host ports. Movies saw the
+same overlay load balancer address before and after Caddy changed task IPs.
+Client limits stayed separate, spoofed headers failed to bypass them and
+both applications enforced their HTTPS admin roles. Movies returned 503 for
+login while Jellyfin was down and recovered when it started. The local
+Docker VM required a named volume for SQLite because its bind mount was
+FUSE. Appbox still needs a local filesystem and a real gateway check.
 
 ## Target architecture
 
@@ -106,27 +113,37 @@ Only the Appbox gateway may supply PROXY headers on the public listener.
 
 ## Before the first deployment
 
-### 1. Fix and test proxy trust
+### 1. Verify proxy trust
 
-The Compose rehearsal shares Movies' network namespace with Caddy, so
-the upstream connection comes from loopback. Swarm Caddy connects over
-the overlay to `engine run --server`. [`Peer.of_request`](../pkg/daemon/http.blood)
-ignores `X-Forwarded-For` for network peers. [Login throttling](../pkg/daemon/http_auth.blood)
-uses `c.peer.ip()`, so different clients could share one attempt budget.
+Caddy trusts the Appbox gateway to send PROXY headers. For Movies it replaces
+`X-Forwarded-For` with that client address and `X-Movies-Proxy` with a
+[Swarm secret](https://docs.docker.com/engine/swarm/secrets/) shared only
+with Movies. Caddy strips the credential header on the Jellyfin route.
+Keep this HTTP hop on the private single-node overlay and keep request
+headers out of logs. Anyone with the secret can assert a client address.
 
-- Extend the [HTTP tests](../pkg/daemon/http_tests.blood) and implement a
-  trust boundary specific to Caddy. The Appbox gateway is the peer of
-  **Caddy**; Movies sees a different peer. Verify the actual source address
-  after task replacement. Never trust arbitrary overlay peers or give a
-  forwarded request local CLI privileges.
-- Run the three real services on a disposable Swarm before exposing Appbox.
-  Prove two client addresses have independent login limits, spoofed forwarding
-  headers are ignored, and direct untrusted requests cannot impersonate Caddy.
-  Repeat the [HTTPS authorization checks](#https-authorization-checks).
-- Verify Jellyfin's known proxies and remote access for the intended users.
-  The [wizard](../scripts/jellyfin.py) disables remote access and automatic
-  port mapping. Test recovery with Jellyfin starting last; Swarm has no
-  Compose startup ordering.
+[Movies](../pkg/daemon/http.blood) reads `DREWH_PROXY_SECRET_FILE` at startup
+and requires 64 hex digits when configured. It checks each network request
+for one matching credential and one valid IP. Otherwise the socket peer
+provides the address for [throttling](../pkg/daemon/http_auth.blood).
+Forwarding never grants local CLI access. Compose continues to use loopback
+without a secret. Never allowlist the gateway, a task IP or the shared
+overlay load balancer in Movies.
+
+Repeat these checks on a disposable stack when changing either side.
+
+1. Use two source addresses via a simulated gateway. Within one clock minute,
+   POST `{}` ten times to `/api/auth/login` with JSON and the correct Origin
+   from one client. Expect 400 each time, then 429 on both login and
+   `/api/auth/password`. Vary spoofed forwarding and proxy headers throughout.
+   The other client should still be able to sign in.
+2. Replace the Caddy task and repeat. From a separate overlay task, send
+   requests directly to Movies with the public Host and Origin. Changing
+   forwarding headers must never reset that task's attempt count.
+3. Repeat the [HTTPS authorization checks](#https-authorization-checks).
+   Verify Jellyfin's known proxies and remote access separately before
+   cutover. The [wizard](../scripts/jellyfin.py) disables remote access and
+   automatic port mapping. A simulated gateway does not verify remote TV access.
 
 ### 2. Prepare Appbox and verify the pull
 
@@ -175,6 +192,9 @@ python3 -B scripts/deploy.py "$SITE" init \
 python3 -B scripts/deploy.py "$SITE" bootstrap
 install -d -m 0700 "$SITE/caddy"
 install -m 0600 deploy/Caddyfile.swarm "$SITE/caddy/Caddyfile"
+# Once per site. Only the name goes into the deployment environment.
+export MOVIES_PROXY_SECRET=dhmovies-proxy-v1
+python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32))' | docker secret create "$MOVIES_PROXY_SECRET" -
 ```
 
 Verify the gateway matches the trusted sender in the live host Caddyfile.
@@ -193,6 +213,7 @@ Compose `.env` automatically. Keep credentials out of the rendered YAML.
 | --- | --- |
 | `SITE` | `/srv/dhmovies/site`, owned by UID:GID `1000:1000` |
 | `APPBOX_GATEWAY` | IPv4 of the Appbox PROXY sender. Verify against the VPS default gateway before trusting it. |
+| `MOVIES_PROXY_SECRET` | Name of the external Swarm secret, default `dhmovies-proxy-v1`. Keep the same name for updates. |
 | `MOVIES_DIGEST` | `sha256:` plus the 64 hex digits published for the tested `ghcr.io/drew-harris/dhmovies` image |
 | `CADDY_REPLICAS` | `0` for bootstrap, `1` at cutover and for every normal update |
 
@@ -209,6 +230,12 @@ Use `docker stack config -c deploy/stack.yml` alone to preview. For a private
 GHCR package, log in with a read-only token and add `--with-registry-auth`
 to `stack deploy`. Deployment returns before tasks finish starting. Check
 replicas, actual container health and HTTPS before recording success.
+
+To rotate the proxy credential, create a new versioned secret with the
+bootstrap command above using a new name. Scale Caddy to zero, deploy both
+services with the new `MOVIES_PROXY_SECRET` and `CADDY_REPLICAS=0`, then
+restore Caddy once Movies is healthy. Record the new name for subsequent
+deployments and keep the old secret until the rollback window closes.
 
 ## Cut over from host Caddy
 
