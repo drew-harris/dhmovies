@@ -66,12 +66,28 @@ impl Wire for web.api.Resources {
     }
 }
 
+impl Wire for core.Resolution {
+    fn of(mut r: Reader, v: u32) -> core.Resolution { [core.Resolution.Sd, .P720, .P1080, .P2160][r.one_of(v, "sd 720p 1080p 2160p")] }
+}
+
+impl Wire for core.Codec {
+    fn of(mut r: Reader, v: u32) -> core.Codec { [core.Codec.H264, .Hevc, .Av1][r.one_of(v, "h264 hevc av1")] }
+}
+
+impl Wire for core.Quality {
+    fn of(mut r: Reader, v: u32) -> core.Quality {
+        core.Quality { resolution: maybe(mut r, v, "resolution"), codec: maybe(mut r, v, "codec"), hdr: need(mut r, v, "hdr") }
+    }
+}
+
 impl Wire for web.api.MediaRequest {
     fn of(mut r: Reader, v: u32) -> web.api.MediaRequest {
         web.api.MediaRequest {
             id: need(mut r, v, "id"), file: need(mut r, v, "file"), name: need(mut r, v, "name"),
             intent: need(mut r, v, "intent"), size: need(mut r, v, "size"), verified: need(mut r, v, "verified"),
             stage: need(mut r, v, "stage"), error: need(mut r, v, "error"), url: need(mut r, v, "url"),
+            title: need(mut r, v, "title"), card: maybe(mut r, v, "card"), matched: need(mut r, v, "matched"),
+            release: need(mut r, v, "release"), quality: need(mut r, v, "quality"),
         }
     }
 }

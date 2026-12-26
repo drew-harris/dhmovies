@@ -17,7 +17,7 @@ pub fn file_route(name: str) -> bool {
 /// New handlers default to administrator-only until their ownership model is explicit.
 pub fn user_route(name: str) -> bool {
     match name {
-        "requests" | "requests/cancel" | "requests/retry" | "search" | "title/sources" | "title/play" | "title/art" | "titles" | "title" | "watched" | "watched/forget"
+        "requests" | "requests/match" | "requests/cancel" | "requests/retry" | "search" | "title/sources" | "title/play" | "title/art" | "titles" | "title" | "watched" | "watched/forget"
         | "library" | "home" | "play" | "version" | "jobs" | "files" | "events" | "remove" | "me" | "preferences" | "tvs" => true,
         _ => file_route(name),
     }
@@ -81,6 +81,7 @@ fn respond(ctx: daemon.Ctx, request: daemon.http.Request, route: str, asker: dae
             let who = request.viewer ?? fail daemon.devices.inaccessible()
             let out = ctx.devices.requests(who.user.id)?
             for i in 0..out.len() {
+                out[i].quality = core.Quality.parse("${out[i].name} ${out[i].release}")
                 if !out[i].item.is_empty() && ctx.accounts is .Required { public_url: .Some(url), .. } {
                     if url.starts_with("https://") || url.starts_with("http://") { out[i].url = "$url/web/#/details?id=${out[i].item}" }
                 }
@@ -92,6 +93,12 @@ fn respond(ctx: daemon.Ctx, request: daemon.http.Request, route: str, asker: dae
                 }
             }
             core.json.encode(out)
+        }
+        (.Post, "requests/match") => {
+            let who = request.viewer ?? fail daemon.devices.inaccessible()
+            let asked = body<MovieMatch>(request)?
+            ctx.devices.match_movie(who, asked.id, asked.file, asked.title)?
+            "{}"
         }
         (.Post, "requests/retry") => {
             let who = request.viewer ?? fail daemon.devices.inaccessible()
@@ -134,6 +141,9 @@ fn respond(ctx: daemon.Ctx, request: daemon.http.Request, route: str, asker: dae
         _ => fail core.Error.new(.NotFound, "the engine has no ${request.method.text()} /api/$route"),
     }
 }
+
+@derive(core.Wire)
+struct MovieMatch { id: str, file: u32, title: Option<core.TitleId> }
 
 /// `GET /api/version`.
 @derive(core.Wire)

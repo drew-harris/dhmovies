@@ -78,7 +78,7 @@ pub enum Destination {
 /// each source it tries. `Command.Played` ends every hold on a download, which then stays. `Command.Release` gives one
 /// up, and the owner alone decides what becomes of the download.
 @derive(Eq, Show)
-pub struct TitlePlay { pub link: core.TitleLink, pub hold: u64 }
+pub struct TitlePlay { pub link: core.TitleLink, pub hold: u64, pub card: Option<core.TitleCard> = .None }
 
 /// What the caller does with a play's download once it starts.
 @derive(Copy, Eq, Show)

@@ -86,10 +86,10 @@ fn play(ctx: daemon.Ctx, request: Play, viewer: Option<daemon.devices.SignedIn>)
     scoped_play(ctx, viewer, playing(ctx, job, info, playable), true, request.intent)?
 }
 
-fn scoped_play(ctx: daemon.Ctx, viewer: Option<daemon.devices.SignedIn>, play: PlayInfo, claim: bool, intent: str = "stream") -> PlayInfo needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+fn scoped_play(ctx: daemon.Ctx, viewer: Option<daemon.devices.SignedIn>, play: PlayInfo, claim: bool, intent: str = "stream", card: Option<core.TitleCard> = .None) -> PlayInfo needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let who = viewer ?? return play.clone()
     if claim && intent == "stream" {
-        ctx.devices.claim(who, play, intent)?
+        ctx.devices.claim(who, play, card)?
     }
     if who.user.admin() { return play.clone() }
     let allowed = ctx.devices.indices(who, play.job.id)?

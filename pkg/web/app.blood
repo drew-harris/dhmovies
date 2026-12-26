@@ -360,7 +360,7 @@ fn arrive(mut a: App) needs { Page } {
     a.picker_leave()
     match a.route {
         .Account => a.account = AccountPage {},
-        .Library { .. } => a.library_leave(),
+        .Library { .. } | .Downloads => a.library_leave(),
         .Devices => a.devices_leave(),
         .Torrents { .. } => a.torrents_leave(),
         .Play { .. } | .Watch { .. } => a.player_leave(),

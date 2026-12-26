@@ -1,0 +1,160 @@
+/// Presentation shared by Library and Downloads. All actions still identify the exact file.
+namespace web
+
+fn movie_name(card: core.TitleCard) -> str {
+    if card.year is .Some(y) && y > 0 { "${card.name} ($y)" } else { card.name.clone() }
+}
+
+fn movie_title(r: web.api.MediaRequest) -> str {
+    if r.card is .Some(card) && card.kind == core.TitleKind.Film { return movie_name(card) }
+    web.release.readable(web.release.file_name(r.name)).title
+}
+
+fn movie_id(r: web.api.MediaRequest) -> str {
+    match r.card {
+        .Some(card) => if card.kind == core.TitleKind.Film { card.id.text() } else { "" },
+        .None => r.title.clone(),
+    }
+}
+
+fn movie_copy(r: web.api.MediaRequest) -> str {
+    let short = r.id[0..std.num.min<u64>(8, r.id.len())]
+    "$short · File ${r.file}"
+}
+
+fn movie_edition(r: web.api.MediaRequest) -> str {
+    web.text.joined([
+        match r.quality.resolution { .Some(n) => .Some(web.release.resolution(n)), .None => .None },
+        match r.quality.codec { .Some(.H264) => .Some("H.264"), .Some(.Hevc) => .Some("HEVC"), .Some(.Av1) => .Some("AV1"), .None => .None },
+        if r.quality.hdr { .Some("HDR") } else { .None },
+        .Some(web.format.bytes(r.size.to_f64())),
+    ], " · ")
+}
+
+fn movie_description(r: web.api.MediaRequest) -> str {
+    "${movie_title(r)}\n${r.name}\n${movie_edition(r)}\n${movie_copy(r)}"
+}
+
+fn movie_cover(a: App, id: str, width: str) -> web.dom.Node needs { Page } {
+    let src = if id.is_empty() { "" } else { web.api.art_url(id, .Poster) }
+    div("$width relative aspect-2/3 shrink-0 overflow-hidden rounded-lg bg-raised outline-1 -outline-offset-1 outline-white/10", [
+        picture(a, src, "absolute inset-0 size-full object-cover", blank(.Film)),
+    ])
+}
+
+fn movie_search(a: App, r: web.api.MediaRequest) -> web.dom.Node needs { Page } {
+    let p = a.library
+    let results: Vec<web.dom.Node> = []
+    for c in p.results {
+        let id = c.id.text()
+        results.push(press("flex min-w-0 items-center gap-3 rounded-lg p-2 text-left hover:bg-white/10", .Library(.Match(.Some(id.clone()))), [disabled(p.busy)], [
+            movie_cover(a, id, "w-9"), say("span", "min-w-0 wrap-anywhere", movie_name(c)),
+        ]).keyed(id))
+    }
+    let name = match r.card { .Some(c) => c.name.clone(), .None => movie_title(r) }
+    el("form", "flex flex-col gap-3", [on("submit", .Library(.Search))], [
+        say("p", "text-soft", "This changes how the movie appears for you in Drewh Movies. Files and Jellyfin stay the same."),
+        div("flex min-w-0 flex-wrap items-center gap-2", [
+            el("input", "min-w-0 flex-1 rounded-lg bg-paper px-3 py-2 text-ink inset-ring inset-ring-white/15", [
+                set("name", "movie"), set("type", "search"), set("aria-label", "Movie title"), set("required", ""), set("value", name), focused(true),
+            ], []),
+            el("button", button_class(.Secondary, .Medium), [set("type", "submit")], [txt("Search")]),
+        ]),
+        el("div", "grid gap-1 sm:grid-cols-2", [set("aria-live", "polite")], results),
+        say("p", "empty:hidden", p.search_status),
+    ])
+}
+
+fn movie_source(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest]) -> web.dom.Node needs { Page } {
+    let p = a.library
+    let id = movie_id(r)
+    let facts: Vec<web.dom.Node> = []
+    for (label, value) in [("Torrent", r.release.clone()), ("Video", r.name.clone()), ("File index", "${r.file}"), ("Size", web.format.bytes(r.size.to_f64())), ("Job ID", r.id.clone())] {
+        if value.is_empty() { continue }
+        facts.push(say("dt", "text-pencil", label))
+        facts.push(say("dd", "min-w-0 wrap-anywhere", value))
+    }
+    let actions: Vec<web.dom.Node> = []
+    if !id.is_empty() {
+        actions.push(link(web.route.title(id, .None, .Some(id.clone())), button_class(.Secondary, .Medium), [], [txt("Browse other sources")]))
+    }
+    if !(r.card is .Some(card) && card.kind == core.TitleKind.Series) {
+        actions.push(press(button_class(.Secondary, .Medium), .Library(.Matcher), [set("aria-expanded", word(p.matching))], [
+            txt(if id.is_empty() { "Match movie" } else { "Change match" }),
+        ]))
+        if r.matched { actions.push(press(button_class(.Quiet, .Medium), .Library(.Match(.None)), [disabled(p.busy)], [txt("Clear match")])) }
+    }
+    let kids: Vec<web.dom.Node> = [
+        box("dl", "grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 select-text", facts),
+        div("flex flex-wrap gap-2", actions),
+        if p.matching { movie_search(a, r) } else { none() },
+    ]
+    if replaceable(r) && ready.len > 1 {
+        let options: Vec<web.dom.Node> = [el("option", "", [set("value", "")], [txt("Select downloaded replacement")])]
+        for other in ready {
+            let key = library_key(other)
+            if key == library_key(r) { continue }
+            let label = "${movie_title(other)} · ${movie_edition(other)} · ${movie_copy(other)} · ${web.release.file_name(other.name)}"
+            options.push(el("option", "", [set("value", key)], [txt(label)]).keyed(key))
+        }
+        kids.push(div("flex min-w-0 flex-wrap gap-2", [
+            el("select", "min-w-0 max-w-full flex-1 rounded-lg bg-paper px-3 py-2 text-sm text-ink", [
+                set("aria-label", "Replacement for ${movie_title(r)}"), disabled(p.busy),
+            ], options),
+            library_button(r, "Replace", .Replace, p.busy),
+        ]))
+    }
+    div("col-span-full flex min-w-0 flex-col gap-3 rounded-lg bg-raised p-4 text-sm", kids)
+}
+
+fn movie_progress(r: web.api.MediaRequest) -> str {
+    let stage = match r.stage {
+        "requested" => "Requested", "downloading" => "Downloading", "verified" => "Verified",
+        "organizing" => "Organizing", "hardlinked" => "Linked", "scanning" => "Scanning in Jellyfin",
+        "available" => "Available in Jellyfin", "failed" => "Import failed", _ => r.stage.clone(),
+    }
+    let progress = if r.verified < r.size { " · ${web.format.bytes(r.verified.to_f64())} of ${web.format.bytes(r.size.to_f64())}" } else { "" }
+    let error = if r.error.is_empty() { "" } else { " · ${r.error}" }
+    "$stage$progress$error"
+}
+
+fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], compact: bool) -> web.dom.Node needs { Page } {
+    let p = a.library
+    let id = movie_id(r)
+    let key = library_key(r)
+    let expanded = p.expanded == key
+    let title = movie_title(r)
+    let edition = movie_edition(r)
+    let duplicate = p.copies.get("$title · $edition") is .Some(true)
+    let cover = movie_cover(a, id, if compact { "w-12" } else { "w-16 sm:w-24" })
+    let href = web.route.title(id, .None, .None)
+    let label = if compact { "text-base font-medium text-ink" } else { "text-lg font-medium text-ink" }
+    let actions: Vec<web.dom.Node> = [
+        link(web.route.watch(r.id, .Some(r.file)), button_class(if compact { .Secondary } else { .Primary }, .Medium), [], [txt("Watch")]),
+    ]
+    if compact {
+        if r.size > 0 && r.verified == r.size {
+            let file = web.release.file_name(r.name)
+            actions.push(el("a", button_class(.Quiet, .Medium), [set("href", "/$key/${web.text.encoded(file)}"), set("download", file)], [txt("Save to this device")]))
+        }
+    } else {
+        if r.stage == "available" && !r.url.is_empty() {
+            actions.push(el("a", button_class(.Secondary, .Medium), [set("href", r.url), set("rel", "noreferrer")], [txt("Open in Jellyfin")]))
+        }
+        if r.intent == "stream" { actions.push(library_button(r, "Download", .Download, p.busy)) }
+        if !r.error.is_empty() || r.stage == "scanning" { actions.push(library_button(r, "Retry", .Retry, p.busy)) }
+        actions.push(library_button(r, if r.verified < r.size { "Cancel" } else { "Remove" }, .Remove, p.busy))
+    }
+    actions.push(press(button_class(.Quiet, .Medium), .Library(.Source(key.clone())), [set("aria-expanded", word(expanded))], [txt("Source")]))
+    let padding = if compact { "" } else { "py-5" }
+    el(if compact { "article" } else { "li" }, "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 $padding", [set("data-file", key)], [
+        if id.is_empty() { div("sm:row-span-2", [cover]) } else { link(href, "block self-start rounded-lg sm:row-span-2", [set("aria-label", title)], [cover]) },
+        div("flex min-w-0 flex-col gap-1 wrap-anywhere", [
+            if id.is_empty() { say("span", label, title) } else { link(href, "$label hover:text-action", [], [txt(title)]) },
+            say("span", "text-sm text-soft tabular-nums", if duplicate { "$edition · ${movie_copy(r)}" } else { edition }),
+            if compact { none() } else { say("span", if r.error.is_empty() { "text-sm text-soft tabular-nums" } else { "text-sm text-error" }, movie_progress(r)) },
+        ]),
+        div("col-span-full flex min-w-0 flex-wrap items-center gap-2 sm:col-start-2", actions),
+        if expanded { movie_source(a, r, ready) } else { none() },
+    ]).keyed(key)
+}

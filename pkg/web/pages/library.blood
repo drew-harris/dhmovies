@@ -6,6 +6,7 @@ pub enum LibraryAction { Download, Retry, Replace, Remove }
 
 pub enum LibraryMsg {
     Poll, Listed,
+    Source(str), Matcher, Search, Found, Match(Option<str>),
     Request { watch: bool },
     Act { key: str, action: LibraryAction },
     Played { visit: u32, watch: bool, title: bool },
@@ -14,16 +15,28 @@ pub enum LibraryMsg {
 
 pub struct LibraryPage {
     rows: Vec<web.api.MediaRequest> = []
+    copies: Table<bool> = Table {}
     loaded: bool = false
     busy: bool = false
     problem: str = ""
     read_error: str = ""
     poll: Option<Timer> = .None
     reading: u32 = 0
+    expanded: str = ""
+    matching: bool = false
+    searching: u32 = 0
+    results: Vec<core.TitleCard> = []
+    search_status: str = ""
 }
 
 fn App.library_mounted(mut a: App) needs { Page } {
     name_tab("Library · Drewh Movies")
+    if a.route is .Library { request: .Some(.Video { id, .. }) } { a.title_ask(id) }
+    a.library_follow()
+}
+
+/// Both collection pages use one scoped request feed alongside the live job stream.
+fn App.library_follow(mut a: App) needs { Page } {
     a.library_read()
     a.library.poll = a.every(4000.0, .Library(.Poll))
 }
@@ -34,7 +47,7 @@ fn App.library_leave(mut a: App) needs { Page } {
 }
 
 fn App.library_read(mut a: App) needs { Page } {
-    if a.library.reading == 0 { a.library.reading = a.ask("/api/requests", .Library(.Listed)) }
+    if !a.library.busy && a.library.reading == 0 { a.library.reading = a.ask("/api/requests", .Library(.Listed)) }
 }
 
 fn App.library_begin(mut a: App) needs { Page } {
@@ -48,9 +61,12 @@ fn App.library_begin(mut a: App) needs { Page } {
 fn App.library_request(mut a: App, watch: bool) needs { Page } {
     if a.route is .Library { request: .Some(target) } {
         let w = web.wire.Writer.new()
-        let title = target is .Video(_)
+        let title = target is .Video { .. }
         match target {
-            .Video(id) => w.text("video", id),
+            .Video { id, source } => {
+                w.text("video", id)
+                if source is .Some(pinned) { w.text("source", pinned) }
+            }
             .Reference(id) => w.text("ref", id),
         }
         w.text("intent", if watch { "both" } else { "library" })
@@ -62,7 +78,7 @@ fn App.library_request(mut a: App, watch: bool) needs { Page } {
     }
 }
 
-fn library_key(r: web.api.MediaRequest) -> str { "${r.id}:${r.file}" }
+fn library_key(r: web.api.MediaRequest) -> str { "${r.id}/${r.file}" }
 fn replaceable(r: web.api.MediaRequest) -> bool { r.intent != "stream" && r.stage == "available" }
 
 fn confirmed(question: str) -> bool needs { Page } { web.js.GLOBAL.call("confirm", [web.js.text(question)]).truthy() }
@@ -80,7 +96,7 @@ fn App.library_act(mut a: App, key: str, action: LibraryAction, ev: web.js.Val) 
         w.text("id", row.id)
         match action {
             .Retry => path = "/api/requests/retry",
-            .Remove => if row.intent != "stream" && !confirmed("Remove ${row.name} from your library?") { return },
+            .Remove => if row.intent != "stream" && !confirmed("Remove ${movie_description(row)} from your library?") { return },
             .Replace => {
                 let select = ev.get("currentTarget").call("closest", [web.js.text("li")]).call("querySelector", [web.js.text("select")])
                 let choice = select.get("value").to_text()
@@ -88,7 +104,7 @@ fn App.library_act(mut a: App, key: str, action: LibraryAction, ev: web.js.Val) 
                     a.library.problem = "Select a replacement that is ready in Jellyfin."
                     return
                 }
-                if !confirmed("Keep ${next.name} and remove ${row.name} from your library?") { return }
+                if !confirmed("Keep\n${movie_description(next)}\n\nRemove from your library\n${movie_description(row)}?") { return }
                 w.text("replacement", next.id)
                 w.count("index", next.file)
             }
@@ -105,8 +121,52 @@ fn App.library_played(mut a: App, play: web.api.PlayInfo, watch: bool) needs { P
     if watch { navigate(mut a, web.route.watch(play.id, .Some(play.video.index)), false) }
 }
 
+fn App.close_matcher(mut a: App) needs { Page } {
+    a.stop(a.library.searching)
+    a.library.searching = 0
+    a.library.matching = false
+    a.library.results = []
+    a.library.search_status = ""
+}
+
+fn App.library_match(mut a: App, title: Option<str>) needs { Page } {
+    let row = a.library.rows.find { r => library_key(r) == a.library.expanded } ?? return
+    let w = web.wire.Writer.new()
+    w.text("id", row.id)
+    w.count("file", row.file)
+    match title { .Some(id) => w.text("title", id), .None => w.raw("title", "null") }
+    a.close_matcher()
+    a.library_begin()
+    let _ = a.ask_on("/api/requests/match", w.done(), .Library(.Changed { visit: a.scope }))
+}
+
 fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.api.Reply) needs { Page } {
     match m {
+        .Source(key) => {
+            a.close_matcher()
+            a.library.expanded = if a.library.expanded == key { "" } else { key.clone() }
+        }
+        .Matcher => if a.library.matching { a.close_matcher() } else { a.library.matching = true },
+        .Search => {
+            let _ = ev.call("preventDefault", [])
+            let query = web.text.trim(form_text(ev.get("currentTarget"), "movie"))
+            if query.is_empty() { return }
+            a.stop(a.library.searching)
+            a.library.results = []
+            a.library.search_status = "Searching…"
+            a.library.searching = a.ask("/api/titles?q=${web.text.form(query)}", .Library(.Found))
+        }
+        .Found => {
+            a.library.searching = 0
+            match (try reply.read<web.api.TitleSearch>()) {
+                .Ok(found) => {
+                    a.library.results = [c.clone() for c in found.titles if c.kind == core.TitleKind.Film]
+                    a.library.search_status = if !a.library.results.is_empty() { "" } else if found.offline { "Movie search is offline." } else { "No movies found." }
+                }
+                .Err(e) => a.library.search_status = e.message,
+            }
+        }
+        .Match(title) => if !a.library.busy { a.library_match(title) },
         .Poll => {
             a.quiet = true
             if !a.library.busy && !web.js.document().get("hidden").truthy() { a.library_read() }
@@ -116,6 +176,17 @@ fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.
             match (try reply.read<Vec<web.api.MediaRequest>>()) {
                 .Ok(rows) => {
                     a.library.read_error = ""
+                    if !a.library.expanded.is_empty() && !rows.any({ r => library_key(r) == a.library.expanded }) {
+                        a.close_matcher()
+                        a.library.expanded = ""
+                    }
+                    let copies: Table<bool> = Table {}
+                    for r in rows {
+                        let signature = "${movie_title(r)} · ${movie_edition(r)}"
+                        let repeated = copies.has(signature)
+                        copies.put(signature, repeated)
+                    }
+                    a.library.copies = copies
                     a.library.rows = rows
                     a.library.loaded = true
                 }
@@ -160,41 +231,26 @@ fn library_button(r: web.api.MediaRequest, label: str, action: LibraryAction, bu
     press(button_class(.Secondary, .Medium), .Library(.Act { key: library_key(r), action }), [disabled(busy)], [txt(label)])
 }
 
-fn library_row(r: web.api.MediaRequest, ready: [web.api.MediaRequest], busy: bool) -> web.dom.Node needs { Page } {
-    let key = library_key(r)
-    let error = if r.error.is_empty() { "" } else { " · ${r.error}" }
-    let progress = "${r.stage} · ${web.format.bytes(r.verified.to_f64())} / ${web.format.bytes(r.size.to_f64())}$error"
-    let kids: Vec<web.dom.Node> = [
-        div("w-full min-w-0 wrap-anywhere", [
-            link(web.route.watch(r.id, .Some(r.file)), "text-action hover:text-ink", [], [txt(r.name)]),
-            say("small", "block text-sm text-soft", progress),
-            if r.stage == "available" && !r.url.is_empty() {
-                el("a", "text-sm text-action hover:text-ink", [set("href", r.url), set("rel", "noreferrer")], [txt("Open in Jellyfin")])
-            } else { none() },
-        ]),
-    ]
-    if r.intent == "stream" { kids.push(library_button(r, "Download", .Download, busy)) }
-    if !r.error.is_empty() || r.stage == "scanning" { kids.push(library_button(r, "Retry", .Retry, busy)) }
-    if replaceable(r) && ready.len > 1 {
-        let options: Vec<web.dom.Node> = [el("option", "", [set("value", "")], [txt("Select downloaded replacement")])]
-        for other in ready {
-            let id = library_key(other)
-            if id == key { continue }
-            let short = other.id[0..std.num.min<u64>(8, other.id.len())]
-            options.push(el("option", "", [set("value", id)], [txt("${other.name} · $short")]).keyed(id))
+fn library_prompt(a: App, target: web.route.Download) -> web.dom.Node needs { Page } {
+    let busy = a.library.busy
+    let selection = match target {
+        .Reference(ref) => say("p", "text-sm text-soft wrap-anywhere", ref),
+        .Video { id, source } => {
+            let name = match a.kept.pages.get(id) { .Some(page) => movie_name(page.details.card), .None => id.clone() }
+            let label = "Automatic source selection"
+            if source is .Some(pinned) {
+                let hash = web.js.GLOBAL.get("location").get("hash").to_text()
+                label = if hash.starts_with("#release=") { std.text.from_utf8_lossy(web.text.unescaped(hash[9..hash.len()]).0) } else { pinned.clone() }
+            }
+            div("flex items-center gap-3", [
+                movie_cover(a, id, "w-14"),
+                div("min-w-0 wrap-anywhere", [say("p", "font-medium text-ink", name), say("p", "text-sm text-soft", label)]),
+            ])
         }
-        kids.push(el("select", "min-w-0 max-w-full rounded-lg bg-raised px-3 py-2 text-sm text-ink", [
-            set("aria-label", "Replacement for ${r.name}"), disabled(busy),
-        ], options))
-        kids.push(library_button(r, "Replace", .Replace, busy))
     }
-    kids.push(library_button(r, if r.verified < r.size { "Cancel" } else { "Remove" }, .Remove, busy))
-    box("li", "flex flex-wrap items-center gap-2 py-4", kids).keyed(key)
-}
-
-fn library_prompt(busy: bool) -> web.dom.Node needs { Page } {
     el("section", "pb-6", [set("id", "request")], [
         say("h2", "text-lg font-medium text-ink", "Download to Jellyfin"),
+        el("div", "pt-4", [set("id", "selection")], [selection]),
         say("p", "py-4 text-sm text-soft", "Keep this movie in your private library. Once the download starts, you can close this tab."),
         div("flex flex-wrap gap-2", [
             press(button_class(.Primary, .Medium), .Library(.Request { watch: false }), [set("id", "keep"), disabled(busy)], [txt("Download")]),
@@ -210,24 +266,28 @@ fn library_view(a: App) -> web.dom.Node needs { Page } {
     let streams: Vec<web.dom.Node> = []
     let size: u64 = 0
     for r in p.rows {
-        let node = library_row(r, ready, p.busy)
+        let node = movie_row(a, r, ready, false)
         if r.intent == "stream" { streams.push(node) } else {
             kept.push(node)
             size += r.size
         }
     }
     let summary = if !p.loaded { "" } else if kept.is_empty() { "No movies downloaded yet." } else {
-        let noun = if kept.len() == 1 { "movie" } else { "movies" }
+        let noun = if kept.len() == 1 { "download" } else { "downloads" }
         "${kept.len()} $noun · ${web.format.bytes(size.to_f64())}"
     }
-    let status = if p.busy { "Working…" } else if !p.problem.is_empty() { p.problem.clone() } else { p.read_error.clone() }
     collection_page(a, .Library, [
-        if a.route is .Library { request: .Some(_) } { library_prompt(p.busy) } else { none() },
+        if a.route is .Library { request: .Some(target) } { library_prompt(a, target) } else { none() },
         say("h1", "text-lg font-medium text-ink", "My library"),
         el("p", "text-sm text-pencil", [set("id", "usage")], [txt(summary)]),
-        el("p", if p.busy { "text-sm text-soft" } else { "text-sm text-error" }, [set("role", "status"), set("id", "status")], [txt(status)]),
+        library_status(p),
         el("ul", "divide-y divide-white/8", [set("id", "library")], kept),
-        say("h2", "pt-6 text-lg font-medium text-ink", "Temporary streams"),
+        if streams.is_empty() { none() } else { say("h2", "pt-6 text-lg font-medium text-ink", "Temporary streams") },
         el("ul", "divide-y divide-white/8", [set("id", "streams")], streams),
     ])
+}
+
+fn library_status(p: LibraryPage) -> web.dom.Node needs { Page } {
+    let status = if p.busy { "Working…" } else if !p.problem.is_empty() { p.problem.clone() } else { p.read_error.clone() }
+    el("p", if p.busy { "text-sm text-soft" } else { "text-sm text-error" }, [set("role", "status"), set("id", "status")], [txt(status)])
 }

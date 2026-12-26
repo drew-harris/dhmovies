@@ -461,3 +461,49 @@ fn impossible_year(path: str) needs { std.sys.Fs, std.sys.Clock } fails { core.E
 }
 
 test "a saved title with a year no title has is an error, and the engine goes on" { provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } { with_db({ path => impossible_year(path)? })? } }
+
+test "movie cards stay on the requested video and personal corrections never change imports" {
+    provide { std.sys.Host, host.NetworkCalls, daemon.fake.Films(true) } {
+        let dir = std.r#test.TempDir.with_prefix("cards")?
+        defer dir.close()?
+        let path = "${dir.path()}/state.db"
+        let db = Db.connect(path)?
+        let store = Store.open(db)?
+        defer store.close()
+        let d = daemon.devices.Devices.open(db, Exposure {})?
+        defer d.close()
+        let job = id_of(1)
+        store.insert(stored_job(1), .None, 100)?
+        let conn = Conn.own(db)?
+        defer conn.close()
+        let alice = daemon.devices.SignedIn { user: auth.Identity { id: "a", username: "alice", role: "user" }, session: "s" }
+        let bob = daemon.devices.SignedIn { user: auth.Identity { id: "b", username: "bob", role: "user" }, session: "t" }
+        for who in [alice.clone(), bob.clone()] {
+            let _ = run(path,"INSERT INTO users VALUES ('${who.user.id}','${who.user.username}','user',1,0)")?
+            let _ = run(path,"INSERT INTO sessions VALUES ('${who.session}','${who.user.id}','${who.session}',0,4102444800)")?
+        }
+        let film = daemon.titles.Catalog.title(core.TitleId.parse("tt0063350")?)?.card
+        let remake = daemon.titles.Catalog.title(core.TitleId.parse("tt0100258")?)?.card
+        let file = StreamedFile { index: 0, path: "film.mp4", size: 20, offset: 0, url: "" }
+        daemon.devices.record_files(conn,path,alice,job,[file.clone()],.None,"stream")?
+        daemon.devices.record_files(conn,path,alice,job,[file.clone()],.Some(film.clone()),"stream")?
+        daemon.devices.record_files(conn,path,alice,job,[file.clone()],.None,"library")?
+        daemon.devices.record_files(conn,path,bob,job,[file.clone()],.Some(remake.clone()),"both")?
+        file.index = 2
+        daemon.devices.record_files(conn,path,alice,job,[file.clone()],.None,"stream")?
+        expect(run(path,"SELECT count(*) FROM media_requests WHERE user_id='a' AND video=0 AND title='tt0063350' AND intent='library'")? == 1)
+        expect(run(path,"SELECT count(*) FROM media_requests WHERE video=2 AND title='' AND card IS NULL")? == 1)
+        expect((try d.match_movie(bob,job.hex(),2,.Some(film.id.clone()))) is .Err(_))
+        expect((try d.match_movie(alice,job.hex(),0,core.TitleId.of_text("tt9999901"))) is .Err(_))
+        d.match_movie(alice,job.hex(),0,.Some(remake.id.clone()))?
+        let changed = d.requests("a")?
+        expect(changed.any({ r => r.file == 0 && r.matched && r.title == "tt0063350" && r.card == .Some(remake.clone()) }))
+        expect(!d.requests("b")?[0].matched)
+        d.match_movie(alice,job.hex(),0,.None)?
+        expect(d.requests("a")?.any({ r => r.file == 0 && !r.matched && r.card == .Some(film.clone()) }))
+        let _ = run(path,"UPDATE media_requests SET card=NULL")?
+        d.recover_batch(100)?
+        expect(d.requests("a")?.any({ r => r.file == 0 && r.card == .Some(film.clone()) }))
+        expect(d.requests("b")?[0].card == .Some(remake.clone()))
+    }
+}

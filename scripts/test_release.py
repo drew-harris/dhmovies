@@ -146,21 +146,23 @@ with sqlite3.connect('/state/state.db') as db:
         self.backup("known-good")
         self.request("/api/auth/me",cookie=admin)
         self.compose("stop")
-        assert self.sql("DROP TABLE media_items; DROP TABLE download_queue; DROP TABLE account_limits; PRAGMA user_version=15;") == "15"
+        assert self.sql("DROP INDEX missing_cards; ALTER TABLE media_requests DROP COLUMN lookup_after; "
+                        "ALTER TABLE media_requests DROP COLUMN display_card; ALTER TABLE media_requests DROP COLUMN card; "
+                        "PRAGMA user_version=17;") == "17"
         self.up()
         assert self.request("/api/usage",cookie=admin)["limits"]["downloads"] == 3
         self.compose("stop")
-        assert self.sql("") == "17"
-        # A conflicting table makes the actual migration fail partway through.
-        assert self.sql("DROP TABLE account_limits; PRAGMA user_version=15;") == "15"
+        assert self.sql("") == "18"
+        # A conflicting column makes the actual migration fail partway through.
+        assert self.sql("DROP INDEX missing_cards; ALTER TABLE media_requests DROP COLUMN card; PRAGMA user_version=17;") == "17"
         out = subprocess.run([*self.args,"run","--rm","-T","--no-deps","movies"], env=self.env,
                              capture_output=True, text=True, timeout=45)
         assert out.returncode and "migration failed" in out.stderr, "Expected migration failure"
-        assert self.sql("") == "15"
+        assert self.sql("") == "17"
         (self.root / "secrets/jellyfin-key").write_text("invalid")
         (self.root / "jellyfin/after-backup").touch()
         self.restore("known-good")
-        assert self.sql("") == "17" and not (self.root / "jellyfin/after-backup").exists()
+        assert self.sql("") == "18" and not (self.root / "jellyfin/after-backup").exists()
         assert (self.root / "data/libraries/probe").samefile(self.root / "data/downloads/probe")
         self.up()
         self.request("/api/auth/me",cookie=admin,status=401)

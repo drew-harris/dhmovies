@@ -1,0 +1,58 @@
+/// Display metadata belongs to a viewer's video, independent of the shared job.
+namespace daemon.devices
+
+fn read_card(json: Option<str>) -> Option<core.TitleCard> {
+    let card: Option<core.TitleCard> = try core.json.decode<core.TitleCard>(json ?? return .None)
+    card
+}
+
+/// Validate ownership before looking up a title. Only a catalog ID can be
+/// submitted. Clearing the override restores the original card, if any.
+pub fn Devices.match_movie(d: Devices, who: SignedIn, job: str, file: u32, title: Option<core.TitleId>)
+    needs { std.sys.Fs, daemon.titles.Catalog } fails { core.Error } {
+    let index = file.to_i64()
+    if d.rows("SELECT 1 FROM media_requests WHERE user_id=?1 AND job=?2 AND video=?3",
+        [val(who.user.id),val(job),.Int(index)])?.rows.is_empty() { fail inaccessible() }
+    let snapshot: bsqlite.OwnedVal = .Null
+    if title is .Some(id) {
+        let details = daemon.titles.Catalog.title(id)?
+        if details.card.kind != core.TitleKind.Film { fail blocked("Choose a movie.") }
+        snapshot = val(core.json.encode(details.card))
+    }
+    let result: Result<i64, bsqlite.Error> = d.conn.with { mut conn =>
+        try conn.execute("UPDATE media_requests SET display_card=?4 WHERE user_id=?1 AND job=?2 AND video=?3",
+            [val(who.user.id),val(job),.Int(index),snapshot.clone()])
+    }
+    match result { .Ok(1) => {}, .Ok(_) => fail inaccessible(), .Err(e) => fail d.db.fault(e) }
+}
+
+/// Upgrade older requests in small batches, outside the import and HTTP paths.
+/// One lookup repairs every copy with the same known ID. Never infer an ID.
+pub fn Devices.recover_batch(d: Devices, now: i64) needs { std.sys.Fs, daemon.titles.Catalog } fails { core.Error } {
+    let pending = d.rows("SELECT DISTINCT title FROM media_requests WHERE card IS NULL AND title<>'' AND lookup_after<=?1 ORDER BY lookup_after LIMIT 8", [.Int(now)])?
+    for row in pending.rows {
+        let title = row.vals[0].as_str() ?? continue
+        let found: Option<core.TitleDetails> = .None
+        if core.TitleId.of_text(title) is .Some(id) {
+            found = daemon.titles.Catalog.kept(id)
+            if found.is_none() && daemon.titles.Catalog.online() {
+                found = try daemon.titles.Catalog.title(id)
+            }
+        }
+        if found is .Some(details) {
+            d.execute("UPDATE media_requests SET card=?2 WHERE title=?1 AND card IS NULL",
+                [val(title),val(core.json.encode(details.card))])?
+        } else {
+            d.execute("UPDATE media_requests SET lookup_after=?2 WHERE title=?1 AND card IS NULL",
+                [val(title),.Int(now + 3600)])?
+        }
+    }
+}
+
+pub fn recover_cards(ctx: daemon.Ctx) needs { std.sys.Fs, std.sys.Clock, daemon.titles.Catalog, std.tasks.Tasks, std.sys.Stdio } {
+    if !(ctx.accounts is .Required { .. }) { return }
+    loop {
+        if (try ctx.devices.recover_batch(daemon.log.now())) is .Err(_) { daemon.log.say("Movie metadata recovery deferred") }
+        if (try std.tasks.sleep(std.time.seconds(10))) is .Err(_) { return }
+    }
+}

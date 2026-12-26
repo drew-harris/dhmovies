@@ -71,10 +71,10 @@ pub fn charged(path: str, conn: Conn, user: str) -> Vec<Row> needs { std.sys.Fs 
     rows(path,conn,"SELECT DISTINCT f.job,f.file_index,f.size FROM request_files f JOIN media_requests r ON r.user_id=f.user_id AND r.job=f.job AND r.video=f.video WHERE f.user_id=?1 AND r.intent<>'stream'",[text(user)])?
 }
 
-fn Store.enqueue(s: Store, who: daemon.devices.SignedIn, job: core.TorrentId, files: Vec<StreamedFile>, title: str, finish: Finish) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+fn Store.enqueue(s: Store, who: daemon.devices.SignedIn, job: core.TorrentId, files: Vec<StreamedFile>, card: Option<core.TitleCard>, finish: Finish) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let _ = kept<i64>(s.path,try s.conn.execute("INSERT OR IGNORE INTO download_queue VALUES (?1,?2)",[hex(job),text(who.user.id)]))?
     if finish is .Library | .Both {
-        daemon.devices.record_files(s.conn,s.path,who,job,files,title,if finish == .Both { "both" } else { "library" })?
+        daemon.devices.record_files(s.conn,s.path,who,job,files,card,if finish == .Both { "both" } else { "library" })?
     }
 }
 
