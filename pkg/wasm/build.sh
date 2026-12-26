@@ -4,7 +4,18 @@
 # The engine lets browsers keep everything under /assets/ for good, so each name there holds a hash of what
 # is in the file. The styles are compiled already: pkg/web/app.css says how.
 set -eu
-[ $# = 1 ] || { echo "usage: pkg/wasm/build.sh OUT" >&2; exit 2; }
+# Docker caches compilation separately from packaging. The one-argument
+# invocation still builds everything from source.
+compile() {
+  # LLVM 20 crashes on WebAssembly for the CPU a release names for the program itself.
+  unset BLOOD_CPU
+  blood build wasm --target wasm32-unknown-unknown --emit cdylib --opt z --strip-blame -o "$1"
+}
+if [ "$#" = 2 ] && [ "$1" = --compile-only ]; then
+  compile "$2"
+  exit
+fi
+[ $# = 1 ] || [ $# = 2 ] || { echo "usage: pkg/wasm/build.sh OUT [WASM] | --compile-only WASM" >&2; exit 2; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/../.."
@@ -28,9 +39,11 @@ name_in() {
   mv "$work/named" "$1"
 }
 
-# LLVM 20 crashes on WebAssembly for the CPU a release names for the program itself.
-unset BLOOD_CPU
-blood build wasm --target wasm32-unknown-unknown --emit cdylib --opt z --strip-blame -o "$work/app.wasm"
+if [ $# = 2 ]; then
+  cp "$2" "$work/app.wasm"
+else
+  compile "$work/app.wasm"
+fi
 # Binaryen's optimiser takes off another seventh. The features are the ones Blood's own output has: with all of them on, it
 # writes a form of WebAssembly no browser reads yet.
 if command -v wasm-opt > /dev/null; then
