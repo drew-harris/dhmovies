@@ -26,10 +26,16 @@ x-deploy: &deploy
     condition: any
     delay: 5s
 
+secrets:
+  movies-proxy:
+    external: true
+    name: ${MOVIES_PROXY_SECRET:-dhmovies-proxy-v1}
+
 services:
   caddy:
     <<: *service
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    secrets: [movies-proxy]
     cap_add: [NET_BIND_SERVICE]
     deploy:
       <<: *deploy
@@ -60,14 +66,16 @@ services:
     image: "ghcr.io/drew-harris/dhmovies@${MOVIES_DIGEST:?Set the tested sha256 digest}"
     command: ["engine", "run", "--server"]
     deploy: *deploy
+    secrets: [movies-proxy]
     environment:
+      DREWH_PROXY_SECRET_FILE: /run/secrets/movies-proxy
       DREWH_DISABLE_SSDP: "1"
       DREWH_RESERVE_BYTES: "${DREWH_RESERVE_BYTES:-10737418240}"
-      JELLYFIN_API_KEY_FILE: /run/secrets/jellyfin-key
+      JELLYFIN_API_KEY_FILE: /run/jellyfin-key
     volumes:
       - *tmp
       - ${SITE:?}/data:/data
-      - ${SITE:?}/secrets:/run/secrets:ro
+      - ${SITE:?}/secrets/jellyfin-key:/run/jellyfin-key:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:47919/healthz"]
       interval: 5s

@@ -23,27 +23,32 @@
 }
 
 (upstream) {
-	import headers
-	reverse_proxy {args[0]} {
-		header_up -Forwarded
-		header_up -X-Real-IP
-		header_up X-Forwarded-For {remote_host}
-		header_up X-Forwarded-Proto https
-	}
+	header_up -Forwarded
+	header_up -X-Real-IP
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto https
 }
 
 https://movies.drewh.net:8443 {
 	tls /certs/movies/fullchain.cer /certs/movies/movies.drewh.net.key
 	@internal path /engine* /healthz* /api/cast* /api/ffmpeg /api/devices* /api/pair*
 	respond @internal 404
-	import upstream movies:47919
+	import headers
+	reverse_proxy movies:47919 {
+		import upstream
+		header_up X-Movies-Proxy {file./run/secrets/movies-proxy}
+	}
 }
 
 https://tv.drewh.net:8443 {
 	tls /certs/tv/fullchain.cer /certs/tv/tv.drewh.net.key
 	respond /startup 404
 	respond /startup/* 404
-	import upstream jellyfin:8096
+	import headers
+	reverse_proxy jellyfin:8096 {
+		import upstream
+		header_up -X-Movies-Proxy
+	}
 }
 
 http://127.0.0.1:8081 {

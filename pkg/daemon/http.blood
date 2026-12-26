@@ -33,6 +33,8 @@ pub struct Request {
     /// The last address in `X-Forwarded-For`, which a reverse proxy adds: the one that connected to it. Unspecified when the
     /// header holds no address.
     forwarded: Option<std.sys.IpAddr> = .None
+    /// Only present for a single proxy credential and a single forwarded IP.
+    proxy_digest: Option<str> = .None
     keep_alive: bool = true
     /// HTTP/1.1, which can take a chunked answer.
     chunks: bool = true
@@ -155,10 +157,11 @@ fn head(bytes: [u8]) -> Head {
     }
     if l.header("transfer-encoding").is_some() { return .Refused("411 Length Required") }
     let connection = l.header("connection") ?? ""
+    let (forwarded, proxy_digest) = l.forwarding()
     .Whole(Request {
         session: named_cookie(l.header("cookie") ?? "", auth.COOKIE),
         method, path, query, range: l.header("range"), from, cookie: cookie(l.header("cookie") ?? ""), bearer: bearer(l.header("authorization") ?? ""), unpacks: unpacks(l.header("accept-encoding") ?? ""),
-        agent: l.header("user-agent"), forwarded: forwarded(l.header("x-forwarded-for")),
+        agent: l.header("user-agent"), forwarded, proxy_digest,
         keep_alive: if l.minor == 1 { connection != "close" } else { connection == "keep-alive" }, chunks: l.minor == 1, length,
     }, l.length)
 }
@@ -186,10 +189,26 @@ fn unpacks(header: str) -> bool {
     })
 }
 
-fn forwarded(header: Option<str>) -> Option<std.sys.IpAddr> {
-    let list = core.text.split(header?, ",")
+/// Loopback proxies may append to a chain. Swarm Caddy replaces both fields,
+/// so only a single, valid address and a single credential can authenticate.
+fn Lines.forwarding(l: Lines) -> (Option<std.sys.IpAddr>, Option<str>) {
+    let header: Option<str> = .None
+    let token: Option<str> = .None
+    let repeated = false
+    for h in l.headers {
+        match core.text.ascii_lower(h.name) {
+            "x-forwarded-for" => if header.is_some() { repeated = true } else { header = .Some(h.value.clone()) },
+            "x-movies-proxy" => if token.is_some() { repeated = true } else { token = .Some(h.value.clone()) },
+            _ => {},
+        }
+    }
+    let list = core.text.split(header ?? return (.None, .None), ",")
     let read: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(core.text.trim(list[list.len() - 1]))
-    .Some(match read { .Some(ip) => canonical(ip), .None => .V4(std.sys.Ipv4Addr.UNSPECIFIED) })
+    let ip = canonical(read ?? return (.Some(.V4(std.sys.Ipv4Addr.UNSPECIFIED)), .None))
+    if !repeated && list.len() == 1 && token is .Some(key) && key.len() == 64 {
+        return (.Some(ip), .Some(auth.digest(key)))
+    }
+    (.Some(ip), .None)
 }
 
 /// An IPv4 address that IPv6 holds, as itself.
@@ -226,11 +245,26 @@ fn Peer.of(local: std.sys.IpAddr, remote: std.sys.IpAddr) -> Peer {
     if is_loopback(from) { .Loopback } else { .Network { local: canonical(local), remote: from } }
 }
 
-/// Where `request` comes from. A reverse proxy on this machine, such as Caddy in front of the public address, connects over
-/// loopback, so a request that names the public address or says whom it was forwarded for comes from the network, from that
-/// address.
-fn Peer.of_request(p: Peer, request: Request, addressing: daemon.devices.Addressing) -> Peer {
-    if p is .Network { .. } { return p }
+/// Opt in at startup. Keep only the digest, as for session tokens.
+pub fn proxy_digest(env: daemon.Env) -> Option<str> needs { std.sys.Fs } fails { core.Error } {
+    let path = env.get("DREWH_PROXY_SECRET_FILE") ?? return .None
+    let token = core.text.trim(std.sys.Fs.read_text(path) ?? fail core.Error.new(.Usage, "cannot read DREWH_PROXY_SECRET_FILE"))
+    if token.len() != 64 || std.bytes.of_str(token).any({ b => std.enc.hex_nibble(b).is_none() }) {
+        fail core.Error.new(.Usage, "DREWH_PROXY_SECRET_FILE must contain 64 hex digits")
+    }
+    .Some(auth.digest(token))
+}
+
+/// Authenticate each request against the socket peer, including on reused connections.
+/// A forwarded loopback IP is still a network client and can never authorize local RPC.
+fn Peer.of_request(p: Peer, request: Request, addressing: daemon.devices.Addressing, proxy: Option<str>) -> Peer {
+    if p is .Network { local, .. } {
+        if proxy.is_some() && request.proxy_digest == proxy && request.forwarded is .Some(remote) {
+            return .Network { local, remote }
+        }
+        return p
+    }
+    // Compose shares the proxy's network namespace and connects over loopback.
     let names_public = match addressing.exposure.public_address { .Some(public) => request.from.host == .Some(public.host.clone()), .None => false }
     if request.forwarded.is_none() && !names_public { return p }
     .Network { local: .V4(std.sys.Ipv4Addr.LOCALHOST), remote: request.forwarded ?? .V4(std.sys.Ipv4Addr.UNSPECIFIED) }
