@@ -392,6 +392,7 @@ def movie_rows(stack, browser, alice, bob, one, extra):
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (path, width)
         if path == "/downloads":
             expect(page.locator("article[data-file]")).to_have_count(2)
+            expect(page.locator("main details")).to_have_count(0)
             expect(page.get_by_role("button", name="Remove download")).to_have_count(1)
             row.get_by_role("button", name="Clear match").click()
             expect(row.get_by_role("button", name="Match movie")).to_be_visible()
@@ -504,6 +505,35 @@ def download(stack, browser, passwords, phase):
         assert row["verified"] == row["size"] > 0
     print("Passed: real peer, search, browser download, shared selection, promotion, cancellation and restart")
     return alice, bob, row
+
+
+def admin_downloads(stack, browser, movie):
+    page = browser.new_page(base_url="http://" + stack.address)
+    key, value = stack.admin.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    page.goto("/downloads")
+    others = page.locator("main details")
+    summary = others.locator("summary")
+    expect(summary).to_have_text("Other downloads (1)")
+    expect(page.get_by_text("You have no downloads yet.")).to_be_visible()
+    expect(others.locator("li")).to_be_hidden()
+    summary.press("Enter")
+    expect(others.get_by_role("button", name="Remove", exact=True)).to_be_visible()
+
+    # A new personal request should leave the expanded list open through a poll.
+    own = stack.call("/api/play", {"ref": stack.release(stack.admin, "Copper"), "intent": "library"})
+    expect(page.locator(f'main > ul [data-file^="{own["id"]}/"]')).to_be_visible(timeout=10000)
+    expect(others.locator("li")).to_be_visible()
+    page.reload()
+    expect(summary).to_be_visible()
+    expect(others.locator("li")).to_be_hidden()
+
+    # Joining Bob's transfer moves it into the personal list without duplicating it.
+    stack.call("/api/play", {"ref": movie["id"], "file": movie["file"]})
+    expect(page.locator("main > ul > li")).to_have_count(2, timeout=10000)
+    expect(others).to_have_count(0)
+    page.close()
+    print("Passed: admin download groups, keyboard disclosure, live updates and shared transfers")
 
 
 def imports(stack, browser, passwords, alice, bob, movie):
@@ -783,6 +813,7 @@ def exercise(compose, data):
                 assert not stack.call("/api/requests", cookie=alice)
                 assert len(stack.call("/api/requests", cookie=bob)) == 1
                 print("Passed: independent ownership")
+                admin_downloads(stack, browser, movie)
             if phase >= 7:
                 copies = imports(stack, browser, passwords, alice, bob, movie)
                 if phase >= 8:
