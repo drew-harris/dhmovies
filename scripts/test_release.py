@@ -146,11 +146,11 @@ with sqlite3.connect('/state/state.db') as db:
         self.backup("known-good")
         self.request("/api/auth/me",cookie=admin)
         self.compose("stop")
-        assert self.sql("DROP TABLE download_queue; DROP TABLE account_limits; PRAGMA user_version=15;") == "15"
+        assert self.sql("DROP TABLE media_items; DROP TABLE download_queue; DROP TABLE account_limits; PRAGMA user_version=15;") == "15"
         self.up()
         assert self.request("/api/usage",cookie=admin)["limits"]["downloads"] == 3
         self.compose("stop")
-        assert self.sql("") == "16"
+        assert self.sql("") == "17"
         # A conflicting table makes the actual migration fail partway through.
         assert self.sql("DROP TABLE account_limits; PRAGMA user_version=15;") == "15"
         out = subprocess.run([*self.args,"run","--rm","-T","--no-deps","movies"], env=self.env,
@@ -160,7 +160,7 @@ with sqlite3.connect('/state/state.db') as db:
         (self.root / "secrets/jellyfin-key").write_text("invalid")
         (self.root / "jellyfin/after-backup").touch()
         self.restore("known-good")
-        assert self.sql("") == "16" and not (self.root / "jellyfin/after-backup").exists()
+        assert self.sql("") == "17" and not (self.root / "jellyfin/after-backup").exists()
         assert (self.root / "data/libraries/probe").samefile(self.root / "data/downloads/probe")
         self.up()
         self.request("/api/auth/me",cookie=admin,status=401)
