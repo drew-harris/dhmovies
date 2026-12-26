@@ -40,6 +40,7 @@ impl web.wire.Wire for ChangeReply { fn of(mut r: web.wire.Reader, v: u32) -> Ch
 fn App.downloads_mounted(mut a: App) needs { Page } {
     name_tab("Downloads · Drewh Movies")
     a.downloads = DownloadsPage {}
+    a.library_follow()
 }
 
 /// The row of a download, unless it is gone.
@@ -153,7 +154,7 @@ fn deed(busy: bool, words: [u8], title: [u8], move message: DownloadsMsg) -> web
 /// The `i`th download, drawn again when it or what its row remembers changed.
 fn download_part(a: App, i: u64) -> web.dom.Node needs { Page } {
     let row = a.downloads.rows[i]
-    let looks = (if row.busy { 1u64 } else { 0 }) + (if row.asking { 2 } else { 0 }) + (if row.file.is_some() { 4 } else { 0 })
+    let looks = a.turn + a.pictures.turn
     part("li", row.id.hex(), .Download { i }, a.jobs.turns[i], looks)
 }
 
@@ -161,6 +162,8 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
     let job = a.jobs.all[i]
     let row = a.downloads.rows[i]
     let id = job.id.hex()
+    let files = [movie_row(a, r, [], true) for r in a.library.rows if r.id == id]
+    let fallback = files.is_empty() && (a.library.loaded || !a.library.read_error.is_empty())
     let name = job_name(job)
     let done = job.status is .Done { .. }
     let personal = web.js.GLOBAL.get("drewhRole").to_text() == "user"
@@ -175,12 +178,12 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
         let failed = job.status is .Error { .. }
         let file_name = match row.file { .Some(f) => web.release.file_name(f.path), .None => "" }
         [
-            link(web.route.watch(id, .None), button_class(.Secondary, .Medium), [set("data-job-fallback","")], [txt("Watch")]),
+            if fallback { link(web.route.watch(id, .None), button_class(.Secondary, .Medium), [], [txt("Watch")]) } else { none() },
             // A plain download of a finished film under its own name, which the browser can resume when the connection drops.
-            match row.file {
-                .Some(f) => el("a", button_class(.Quiet, .Medium), [set("data-job-fallback",""), set("href", web.release.file_url(id, f)), set("download", file_name), set("title", web.text.glue(["Downloads ", file_name, " to this device."]))], [txt("Save to this device")]),
+            if !fallback { none() } else { match row.file {
+                .Some(f) => el("a", button_class(.Quiet, .Medium), [set("href", web.release.file_url(id, f)), set("download", file_name), set("title", web.text.glue(["Downloads ", file_name, " to this device."]))], [txt("Save to this device")]),
                 .None => none(),
-            },
+            } },
             if personal || done { none() } else if failed || job.status is .Paused {
                 deed(row.busy, if failed { "Retry" } else { "Resume" }, "", .Act { id: id.clone(), deed: .Resume })
             } else {
@@ -196,10 +199,10 @@ pub fn download_row(a: App, i: u64) -> web.dom.Node needs { Page } {
         ]
     }
     let title: web.dom.Attr = match job.name { .Some(n) => set("title", n), .None => web.dom.NO }
-    box("li", "transfer grid grid-cols-1 items-center gap-x-4 gap-y-3 py-5 sm:grid-cols-[minmax(0,1fr)_auto]", [
-        el("movie-files", "flex min-w-0 flex-col gap-3 empty:hidden sm:col-span-2", [set("data-job", id)], []),
+    box("li", "grid grid-cols-1 items-center gap-x-4 gap-y-3 py-5 sm:grid-cols-[minmax(0,1fr)_auto]", [
+        if files.is_empty() { none() } else { div("flex min-w-0 flex-col gap-3 sm:col-span-2", files) },
         div("flex min-w-0 flex-col gap-2", [
-            el("div", "truncate text-base font-medium text-ink sm:text-sm", [title, set("data-job-fallback","")], [txt(web.text.glue([name.title, " "])), say("span", "font-normal text-pencil", name.tags)]),
+            if fallback { el("div", "truncate text-base font-medium text-ink sm:text-sm", [title], [txt(web.text.glue([name.title, " "])), say("span", "font-normal text-pencil", name.tags)]) } else { none() },
             meter(if done { 1.0 } else { share(job.progress) ?? 0.0 }, "Downloaded", !(job.status is .Downloading | .Done { .. })),
             div("flex flex-col gap-0.5 text-sm tabular-nums", [
                 say("p", "text-pretty text-soft", job_facts(job)),
@@ -222,6 +225,7 @@ fn downloads_view(a: App) -> web.dom.Node needs { Page } {
         say("h1", "text-lg font-medium text-ink", "Downloads"),
         match a.downloads.problem { .Some(error) => complaint(error, "text-sm text-pretty text-error"), .None => none() },
         match a.downloads.notice { .Some(said) => el("p", "text-sm text-pretty text-pencil", [set("role", "status")], [txt(said)]), .None => none() },
+        library_status(a.library),
         if a.jobs.all.is_empty() {
             say("p", "max-w-[60ch] pt-4 text-base text-pretty text-pencil sm:text-sm", if a.jobs.link == Link.Connecting {
                 "Connecting to the torrential engine."
@@ -230,10 +234,7 @@ fn downloads_view(a: App) -> web.dom.Node needs { Page } {
             })
         } else {
             let rows = [download_part(a, i) for i in 0..a.jobs.all.len()]
-            el("movie-transfers", "block", [set("data-live", word(a.jobs.link == Link.Live)), set("data-count", web.text.whole(rows.len()))], [
-                el("p", "text-sm text-error empty:hidden", [set("role", "status")], []),
-                el("ul", "divide-y divide-white/8", [set("role", "list")], rows),
-            ])
+            el("ul", "divide-y divide-white/8", [set("role", "list")], rows)
         },
     ])
 }

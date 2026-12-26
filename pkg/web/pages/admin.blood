@@ -1,0 +1,125 @@
+/// Administration is part of the signed-in administrator's account page.
+namespace web
+
+const GIB: f64 = 1073741824.0
+
+fn resource_line(text: str, warning: bool) -> web.dom.Node needs { Page } {
+    say("p", if warning { "text-error" } else { "text-soft" }, text)
+}
+
+fn resources_view(r: web.api.Resources) -> web.dom.Node needs { Page } {
+    el("div", "text-sm tabular-nums", [set("id", "resources")], [
+        account_heading("Storage"),
+        resource_line("${web.format.bytes(r.physical.to_f64())} imported media · ${web.format.bytes(r.pending.to_f64())} pending", false),
+        resource_line("${web.format.bytes(r.free.to_f64())} free of ${web.format.bytes(r.total.to_f64())} · ${web.format.bytes(r.reserve.to_f64())} reserve", r.free < r.pending + r.reserve),
+        account_heading("Downloads"),
+        resource_line("${r.active}/${r.limits.downloads} downloading · ${r.queued} queued · ${web.format.rate(r.rate.to_f64())}", false),
+        resource_line("${r.failed} failed imports", r.failed > 0),
+        account_heading("Streaming"),
+        resource_line("${r.streams}/${r.limits.streams} web streams · ${r.converting} conversions", false),
+    ])
+}
+
+fn server_view(p: AccountPage) -> web.dom.Node needs { Page } {
+    div("pt-6", [
+        div("flex flex-wrap items-center justify-between gap-2", [
+            if p.directory is .Some(d) { el("p", "text-sm text-soft", [set("id", "health")], [txt(d.health)]) } else { none() },
+            account_button("Refresh activity", .Refresh, p.busy),
+        ]),
+        if p.resources is .Some(info) { resources_view(info) } else { none() },
+    ])
+}
+
+fn manage_member(m: web.api.Member, action: str, label: str) -> AccountMsg {
+    .Manage { action: action.clone(), id: m.id.clone(), label: "${m.username}: $label" }
+}
+
+fn member_button(m: web.api.Member, action: str, label: str, busy: bool) -> web.dom.Node needs { Page } {
+    account_button(label, manage_member(m, action, label), busy)
+}
+
+fn member_form(m: web.api.Member, action: str, label: str, busy: bool) -> web.dom.Node needs { Page } {
+    let input = if action == "delete" {
+        account_input("Type username to permanently delete", "username", "off", false)
+    } else { account_input("New password", "password", "new-password", true) }
+    box("details", "w-full", [
+        say("summary", "cursor-pointer py-1 text-action", label),
+        account_form("", manage_member(m, action, label), [input], label, busy),
+    ]).keyed(action)
+}
+
+fn limits_form(m: web.api.Member, u: web.api.Usage, busy: bool) -> web.dom.Node needs { Page } {
+    let quota = web.text.number(u.quota.to_f64() / GIB)
+    box("details", "w-full", [
+        say("summary", "cursor-pointer py-1 text-action", "Download limits"),
+        account_form("", manage_member(m, "limits", "Save limits"), [
+            box("label", "text-soft", [txt("Quota (GiB)"), el("input", INPUT_STYLE, [
+                set("name", "quota"), set("type", "number"), set("required", ""), set("min", "0"), set("step", "any"), set("value", quota),
+            ], [])]),
+            box("label", "flex items-center gap-2 text-soft", [
+                el("input", "", [set("type", "checkbox"), set("name", "allowed"), set_if(u.downloads, "checked", "")], []),
+                txt("Allow library downloads"),
+            ]),
+        ], "Save limits", busy).keyed("$quota ${word(u.downloads)}"),
+        member_button(m, "defaults", "Use server defaults", busy),
+    ]).keyed("limits")
+}
+
+fn member_row(m: web.api.Member, p: AccountPage) -> web.dom.Node needs { Page } {
+    let busy = p.busy
+    let enabled = if m.enabled { "enabled" } else { "inactive" }
+    let admin = m.role == "admin"
+    let summary: Vec<web.dom.Node> = [
+        svg(web.icon.CHEVRON_RIGHT_16, "size-4 shrink-0 fill-pencil group-open/member:rotate-90"),
+        say("strong", "wrap-anywhere text-ink", m.username),
+        say("span", "text-soft", "${m.role} · ${m.stage} · $enabled"),
+    ]
+    let kids: Vec<web.dom.Node> = [say("p", "w-full text-soft", "${m.sessions} sessions")]
+    if p.resources is .Some(info) {
+        for u in info.users {
+            if u.username != m.username { continue }
+            let extra = if u.downloads { "" } else { " · Library downloads disabled" }
+            summary.push(say("span", "text-soft sm:ml-auto", "${usage_text(u)}$extra"))
+            kids.push(say("p", "w-full text-soft", "${u.streams} streams · ${u.requests} requests"))
+            if !admin && m.stage == "ready" { kids.push(limits_form(m, u, busy)) }
+        }
+    }
+    if m.stage != "deleting" {
+        if m.remote.is_empty() {
+            kids.push(member_form(m, "repair", "Repair libraries", busy))
+        } else {
+            kids.push(member_button(m, "repair", "Repair libraries", busy))
+            if !admin {
+                kids.push(account_button("Preview deletion", .Preview(m.id.clone()), busy))
+                kids.push(if m.enabled { member_button(m, "disable", "Disable", busy) } else { member_button(m, "enable", "Enable", busy) })
+                kids.push(member_button(m, "revoke", "Revoke sessions", busy))
+                kids.push(member_form(m, "password", "Reset password", busy))
+            }
+        }
+    }
+    if !admin && !m.enabled { kids.push(member_form(m, "delete", "Delete account and private libraries", busy)) }
+    box("li", "text-sm", [
+        box("details", "group/member", [
+            box("summary", "flex cursor-pointer list-none flex-wrap items-center gap-2 py-4", summary),
+            div("flex flex-wrap items-center gap-2 pb-4", kids),
+        ]),
+    ]).keyed(m.id)
+}
+
+fn members_view(p: AccountPage) -> web.dom.Node needs { Page } {
+    el("div", "flex flex-col gap-2 pt-6", [set("id", "admin")], [
+        box("details", "group/create", [
+            box("summary", button_class(.Secondary, .Medium), [
+                svg(web.icon.PLUS_16, "size-4 fill-ink group-open/create:rotate-45"), txt("Create member"),
+            ]),
+            account_form("create", .Manage { action: "create", id: "", label: "Create member" }, [
+                account_input("Member username", "username", "off", false),
+                account_input("Initial password", "password", "new-password", true),
+            ], "Create member", p.busy),
+        ]),
+        if p.directory is .Some(d) {
+            let rows: Vec<web.dom.Node> = [member_row(m, p) for m in d.users]
+            el("ul", "w-full divide-y divide-white/8", [set("id", "members")], rows)
+        } else { none() },
+    ])
+}

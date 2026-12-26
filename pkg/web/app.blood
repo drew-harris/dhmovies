@@ -15,6 +15,8 @@ pub enum Msg {
     Key,
     /// A click anywhere, before what it landed on hears it.
     Click,
+    ToggleNav,
+    NavOutside,
     /// The screen became as narrow as a phone's, or wider.
     Resized,
     /// An element that takes focus is on the page.
@@ -43,6 +45,8 @@ pub enum Msg {
     Title(TitleMsg),
     Torrents(TorrentsMsg),
     Downloads(DownloadsMsg),
+    Account(AccountMsg),
+    Library(LibraryMsg),
     Devices(DevicesMsg),
     Player(PlayerMsg),
     /// Something about the video that plays, the `n`th on screen.
@@ -109,6 +113,7 @@ pub struct App {
     on_mac: bool = false
     mac_asked: bool = false
     notice: Notice = Notice {}
+    nav_open: bool = false
     pictures: Pictures = Pictures {}
     field: Field = Field {}
     streams: Vec<Stream> = [Stream {}, Stream {}, Stream {}, Stream {}]
@@ -123,6 +128,8 @@ pub struct App {
     title: TitleView = TitleView {}
     torrents: TorrentsPage = TorrentsPage {}
     downloads: DownloadsPage = DownloadsPage {}
+    account: AccountPage = AccountPage {}
+    library: LibraryPage = LibraryPage {}
     devices: DevicesPage = DevicesPage {}
     player: Player = Player {}
     stage: Stage = Stage {}
@@ -170,7 +177,7 @@ pub fn leave_if_unpaired(status: u64) needs { Page } {
 
 /// Whether what a message changes shows only outside the parts of a page, or in those stamped with its own count.
 fn stands_apart(m: Msg) -> bool {
-    m is .Net { .. } | .Jobs(_) | .Picture(_) | .Notice(_) | .Remote(_) | .Key | .AnyKey | .Click | .Focus | .FocusFirst
+    m is .Net { .. } | .Jobs(_) | .Picture(_) | .Notice(_) | .Remote(_) | .Key | .AnyKey | .Click | .ToggleNav | .NavOutside | .Focus | .FocusFirst
 }
 
 fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) needs { Page } {
@@ -194,7 +201,18 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
             clicked(mut a, ev)
             if !a.quiet { a.turn += 1 }
         }
-        .Resized => a.picker_resized(),
+        .ToggleNav => a.nav_open = !a.nav_open,
+        .NavOutside => {
+            if a.nav_open && !ev.get("target").within("#main-nav") {
+                a.nav_open = false
+            } else {
+                a.quiet = true
+            }
+        }
+        .Resized => {
+            a.nav_open = false
+            a.picker_resized()
+        }
         .Focus => {
             a.quiet = true
             let _ = ev.call("focus", [])
@@ -227,6 +245,8 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
         .Title(m) => a.title_heard(move m, ev, reply),
         .Torrents(m) => a.torrents_heard(move m, ev),
         .Downloads(m) => a.downloads_heard(move m, reply),
+        .Account(m) => a.account_heard(move m, ev, reply),
+        .Library(m) => a.library_heard(move m, ev, reply),
         .Devices(m) => a.devices_heard(move m, reply),
         .Player(m) => a.player_heard(move m, ev, reply),
         .Stage { n, m } => if n == a.stage.n { a.stage_heard(move m, ev, reply) } else { a.quiet = true },
@@ -240,6 +260,12 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
 
 fn key(mut a: App, ev: web.js.Val) needs { Page } {
     a.quiet = true
+    if a.nav_open && ev.get("key").to_text() == "Escape" {
+        a.nav_open = false
+        a.quiet = false
+        focus_still(web.js.find("#main-nav button"))
+        return
+    }
     match a.route {
         .Home { .. } => slash(ev),
         .Torrents { .. } => {
@@ -304,6 +330,11 @@ fn here() -> web.route.Route needs { Page } {
 
 /// Shows the page of the address, when it changed.
 fn arrive(mut a: App) needs { Page } {
+    // Following the current page's link also dismisses the mobile navigation.
+    if a.nav_open {
+        a.nav_open = false
+        a.quiet = false
+    }
     let href = web.js.GLOBAL.get("location").get("href").to_text()
     if href == a.href { return }
     a.quiet = false
@@ -328,6 +359,8 @@ fn arrive(mut a: App) needs { Page } {
     a.field_leave()
     a.picker_leave()
     match a.route {
+        .Account => a.account = AccountPage {},
+        .Library { .. } | .Downloads => a.library_leave(),
         .Devices => a.devices_leave(),
         .Torrents { .. } => a.torrents_leave(),
         .Play { .. } | .Watch { .. } => a.player_leave(),
@@ -345,7 +378,7 @@ fn arrive(mut a: App) needs { Page } {
     }
 }
 
-fn has_header(a: App) -> bool { !(a.route is .Missing) && !a.route.is_player() }
+fn has_header(a: App) -> bool { !(a.route is .Missing | .Login) && !a.route.is_player() }
 
 /// Starts the page of the route, with nothing yet on it.
 fn mounted(mut a: App) needs { Page } {
@@ -362,7 +395,9 @@ fn mounted(mut a: App) needs { Page } {
         .Title { .. } => a.title_mounted(),
         .Torrents { .. } => a.torrents_mounted(),
         .Downloads => a.downloads_mounted(),
-        .Library => name_tab("Library · Drewh Movies"),
+        .Login => name_tab("Sign in · Drewh Movies"),
+        .Account => a.account_mounted(),
+        .Library { .. } => a.library_mounted(),
         .Devices => a.devices_mounted(),
         .Play { .. } | .Watch { .. } => a.player_mounted(),
         _ => {}
@@ -376,7 +411,9 @@ fn view(a: App) -> Vec<web.dom.Node> needs { Page } {
         .Title { id, .. } => title_view(a, id),
         .Torrents { query, everything } => torrents_view(a, query, everything),
         .Downloads => downloads_view(a),
-        .Library => collection_page(a, .Library, [box("movie-library", "flex flex-col gap-2", [])]),
+        .Login => login_view(a),
+        .Account => account_view(a),
+        .Library { .. } => library_view(a),
         .Devices => devices_view(a),
         .Play { .. } | .Watch { .. } => player_view(a),
         _ => box("main", "mx-auto flex min-h-dvh max-w-4xl flex-col items-start justify-center gap-2 px-page", [
@@ -478,6 +515,9 @@ pub fn start() -> u64 needs { web.js.Js } {
         a.hear("popstate", .Moved, false)
         a.hear("keydown", .Key, false)
         a.hear("click", .Click, true)
+        // A tap on blank space in mobile WebKit need not generate a click.
+        a.hear("pointerdown", .NavOutside, true)
+        a.hear("focusin", .NavOutside, true)
         a.hear("keydown", .AnyKey, true)
         a.hear("pagehide", .Leaving, false)
         for (event, message) in [("fullscreenchange", Msg.Filled), ("visibilitychange", Msg.Seen)] {
@@ -488,7 +528,7 @@ pub fn start() -> u64 needs { web.js.Js } {
         let _ = web.js.GLOBAL.call("matchMedia", [web.js.text(NARROW)]).call("addEventListener", [web.js.text("change"), resized])
         a.remote_start()
         mounted(mut a)
-        a.casts_poll()
+        if !(a.route is .Login) { a.casts_poll() }
         draw(mut a)
         std.hot.box_new(move a)
     }

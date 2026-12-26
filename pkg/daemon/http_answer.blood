@@ -150,13 +150,20 @@ fn Connection.answer(mut c: Connection, ctx: daemon.Ctx, request: Request, asker
     if request.method == .Post { return c.empty(ctx, "405 Method Not Allowed", "", request.keep_alive)? }
     if request.path == daemon.web.PAIR { return c.empty(ctx, "303 See Other", "Location: /\r\n", request.keep_alive)? }
     if route(request.path) is .Some(to) { return c.file(ctx, request, to.0, to.1, .None)? }
+    c.web_asset(ctx, request, asker is .Device { .. })?
+}
+
+fn Connection.web_asset(mut c: Connection, ctx: daemon.Ctx, request: Request, renew_device: bool) -> bool needs { Serving } fails { Gone } {
     match daemon.web.find(ctx.assets, request.path) {
         .Some(found) => {
             let headers = "Cache-Control: ${found.cache}\r\n"
             if found.content_type.starts_with("text/html") {
+                if request.path == "/login" || request.path == "/account" || request.path == "/library" {
+                    headers = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                }
                 headers.push(APP_POLICY)
                 // Browsers cap a cookie at 400 days, so each visit starts the 400 days again.
-                if asker is .Device { .. } && request.cookie is .Some(token) { headers.push(daemon.web.set_cookie(token, ctx.devices.addressing().exposure.secure(request.host()))) }
+                if renew_device && request.cookie is .Some(token) { headers.push(daemon.web.set_cookie(token, ctx.devices.addressing().exposure.secure(request.host()))) }
             }
             let (bytes, packed) = ctx.assets[found.at].read(request.unpacks)
             if packed { headers.push("Content-Encoding: gzip\r\n") }

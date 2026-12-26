@@ -3,8 +3,6 @@
    tailwindcss -i web/app.css -o app.css --minify */
 @import "tailwindcss" source(none);
 @source "./**/*.blood";
-@source "./library.html";
-@source "./library.js";
 
 /* Styles for a TV driven by a remote, which `start` marks on the root element. */
 @custom-variant tv (&:where([data-tv], [data-tv] *));
@@ -185,9 +183,4 @@
     0 0 2px rgb(0 0 0 / 0.9),
     0 1px 4px rgb(0 0 0 / 0.8),
     0 0 12px rgb(0 0 0 / 0.5);
-}
-
-/* Keep the original controls for jobs without any personal video requests. */
-.transfer:has(movie-files:not(:empty)) [data-job-fallback] {
-  display: none;
 }

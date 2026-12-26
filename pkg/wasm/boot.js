@@ -153,21 +153,34 @@ function leave() {
 changes.onmessage = leave;
 addEventListener("pageshow", event => { if (event.persisted) leave(); });
 addEventListener("pagehide", () => { document.documentElement.hidden = true; });
-const identity = await fetch("/api/auth/me", {cache: "no-store"});
-if (!identity.ok) {
-  location.replace("/login");
-  throw Error("Account unavailable");
+globalThis.drewhSwitchAccount = path => {
+  changes.postMessage("changed");
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("drewh:") || key.startsWith("torrential:")) localStorage.removeItem(key);
+    }
+  } catch { /* Storage is disabled. */ }
+  location.replace(path);
+};
+
+if (location.pathname !== "/login") {
+  const identity = await fetch("/api/auth/me", {cache: "no-store"});
+  if (!identity.ok) {
+    location.replace("/login");
+    throw Error("Account unavailable");
+  }
+  const user = await identity.json();
+  globalThis.drewhOwner = user.id;
+  globalThis.drewhRole = user.role;
+  globalThis.drewhUsername = user.username;
+  async function checkAccount() {
+    const response = await fetch("/api/auth/me", {cache: "no-store"});
+    if (response.status === 401) return leave();
+    if (response.ok && (await response.json()).id !== user.id) leave();
+  }
+  addEventListener("focus", checkAccount);
+  setInterval(checkAccount, 30000);
 }
-const user = await identity.json();
-globalThis.drewhOwner = user.id;
-globalThis.drewhRole = user.role;
-async function checkAccount() {
-  const response = await fetch("/api/auth/me", {cache: "no-store"});
-  if (response.status === 401) return leave();
-  if (response.ok && (await response.json()).id !== user.id) leave();
-}
-addEventListener("focus", checkAccount);
-setInterval(checkAccount, 30000);
 const { instance } = await WebAssembly.instantiateStreaming(fetch(new URL("app.wasm", import.meta.url)), { env: js });
 app = instance.exports;
 app.__wasm_call_ctors?.();

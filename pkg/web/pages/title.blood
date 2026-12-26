@@ -242,7 +242,7 @@ pub fn details_view(a: App) -> web.dom.Node needs { Page } {
     ]))
     let series = d.card.kind == core.TitleKind.Series
     if !series {
-        play.push(el("a", button_class(.Secondary, .Large), [set("href", "/library?video=$id")], [txt("Download")]))
+        play.push(link("/library?video=$id", button_class(.Secondary, .Large), [], [txt("Download")]))
     }
     box("main", "flex flex-col gap-12 pt-[min(24vh,--spacing(52))]", [
         box("section", "flex max-w-xl flex-col gap-5", [
@@ -292,7 +292,7 @@ fn sources_view(a: App, page: core.TitlePage, series: bool) -> web.dom.Node need
             if !series && web.release.is_video(r) {
                 let href = "/library?video=$video&source=${web.text.encoded(id)}#release=${web.text.encoded(r.name)}"
                 action = div("flex shrink-0 items-center gap-1", [
-                    el("a", button_class(.Quiet,.Medium), [set("href", href), set("aria-label", "Download this source: ${r.name}")], [txt("Download")]),
+                    link(href, button_class(.Quiet, .Medium), [set("aria-label", "Download this source: ${r.name}")], [txt("Download")]),
                     action,
                 ])
             }

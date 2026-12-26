@@ -71,3 +71,15 @@ pub fn remove(target: str, expected: host.Identity) needs { host.Held } fails { 
     if found.kind != host.Kind.File || found.identity != expected { fail std.sys.io(.Invalid,"") }
     into.remove_file(name)?
 }
+
+/// Only remove the leaf movie directory. A surviving version, untracked file
+/// or changed entry makes rmdir fail, so Jellyfin must rescan instead.
+pub fn remove_movie_folder(target: str) needs { host.Held } fails { std.sys.IoError } {
+    let (dir,file) = core.text.rsplit_once(target,"/") ?? fail std.sys.io(.Invalid,"")
+    let (movies,name) = core.text.rsplit_once(dir,"/") ?? fail std.sys.io(.Invalid,"")
+    if !movies.starts_with("/data/libraries/") || !movies.ends_with("/movies") ||
+        !component(name) || !component(file) || stem(file) != name { fail std.sys.io(.Invalid,"") }
+    let parent = folder(movies,false)?
+    defer parent.close()
+    try { parent.remove_folder(name)? } catch { e => if e.kind != std.sys.IoKind.NotFound { fail e } }
+}

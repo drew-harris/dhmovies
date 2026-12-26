@@ -82,7 +82,7 @@ Keep temporary streams separate with their existing Download action.
       through the Library confirmation to the existing `/api/title/play`
       endpoint as `video`, `source` and `intent`. Keep raw torrent search on
       `/api/play` and preserve server-side source validation.
-- [x] In [Library](../pkg/web/library.js), render one row per request. Keep
+- [x] In [Library](../pkg/web/pages/library.blood), render one row per request. Keep
       Watch, Open in Jellyfin, Download, Retry, Replace, Cancel and Remove
       available in their current states. Update rows by job and file instead
       of replacing the list every four seconds. Preserve focus, expanded

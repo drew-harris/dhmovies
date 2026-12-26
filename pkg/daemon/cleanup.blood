@@ -4,11 +4,19 @@ fn recorded(device: str, inode: str) -> host.Identity fails { core.Error } {
     host.Identity { device: core.text.parse_u64(device) ?? fail inaccessible(), inode: core.text.parse_u64(inode) ?? fail inaccessible() }
 }
 
-/// Retain the journal until Jellyfin accepts the refresh. If a person has
-/// replaced a path, leave the new file untouched and report the conflict.
+struct RemovedLink { target: str, video: bool, item: str, retried: bool }
+
+fn RemovedLink.remove_movie(link: RemovedLink, a: Accounts, c: jellyfin.Client) -> bool needs { host.Held, jellyfin.Network } fails { core.Error } {
+    if (try library.remove_movie_folder(link.target)) is .Err(_) || link.item.is_empty() { return false }
+    let relative = core.text.after(link.target,"/data/libraries/") ?? fail inaccessible()
+    c.remove_movie(link.item,"${a.media_root()?}/$relative")?
+}
+
+/// Unlink all verified files before attempting to remove any movie directory.
+/// Leave changed files untouched and retain their journal entries.
 fn Devices.cleanup(d: Devices, a: Accounts) needs { Importing } fails { core.Error } {
-    let rows = d.rows("SELECT l.target,l.device,l.inode FROM media_links l LEFT JOIN media_requests r ON r.user_id=l.user_id AND r.job=l.job AND r.video=l.video WHERE r.user_id IS NULL OR r.intent='stream'",[])?
-    let removed: Vec<str> = []
+    let rows = d.rows("SELECT l.target,l.device,l.inode,l.file_index,l.video,i.item,i.retried FROM media_links l LEFT JOIN media_items i ON i.target=l.target LEFT JOIN media_requests r ON r.user_id=l.user_id AND r.job=l.job AND r.video=l.video WHERE r.user_id IS NULL OR r.intent='stream'",[])?
+    let removed: Vec<RemovedLink> = []
     for row in rows.rows {
         let target = row.vals[0].as_str() ?? fail inaccessible()
         let expected = recorded(row.vals[1].as_str() ?? "",row.vals[2].as_str() ?? "")?
@@ -19,13 +27,36 @@ fn Devices.cleanup(d: Devices, a: Accounts) needs { Importing } fails { core.Err
                 continue
             },
         }
-        removed.push(target)
+        removed.push(RemovedLink {
+            target, video: row.vals[3].as_i64() == row.vals[4].as_i64(),
+            item: row.vals[5].as_str() ?? "", retried: row.vals[6].as_i64() == .Some(1),
+        })
     }
     if removed.is_empty() { return }
     let c = a.client()?
     defer c.close()
-    c.refresh()?
-    for target in removed { d.execute("DELETE FROM media_links WHERE target=?1",[val(target)])? }
+    let refresh = !removed.any({ link => link.video })
+    let done: Vec<str> = []
+    for link in removed {
+        if link.video {
+            match (try link.remove_movie(a,c)) {
+                .Ok(deleted) => if !deleted { refresh = true },
+                .Err(e) => {
+                    if e.code == core.ErrorCode.NetworkUnavailable { fail e }
+                    // Jellyfin may still see the directory through its mount.
+                    // Retry on the next cycle without sleeping under the lock.
+                    if !link.retried {
+                        d.execute("UPDATE media_items SET retried=1 WHERE target=?1",[val(link.target)])?
+                        continue
+                    }
+                    refresh = true
+                },
+            }
+        }
+        done.push(link.target.clone())
+    }
+    if refresh { c.refresh()? }
+    for target in done { d.execute("DELETE FROM media_links WHERE target=?1",[val(target)])? }
 }
 
 fn Devices.reconcile(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest) needs { Importing } fails { core.Error } {

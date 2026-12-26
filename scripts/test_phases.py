@@ -136,6 +136,45 @@ print('kept',c.execute('select by_hand from plays').fetchall())
             conn.close()
 
 
+def mobile_navigation(page):
+    nav = page.get_by_role("navigation", name="Main")
+    toggle = nav.get_by_role("button", name="Main menu")
+    links = nav.get_by_role("link")
+    page.set_viewport_size({"width": 320, "height": 640})
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(links).to_have_count(0)
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(links).to_have_text(["Search", "Downloads", "Library", "Account"])
+    expect(nav.locator('[aria-current="page"]')).to_have_text("Search")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.keyboard.press("Tab")
+    expect(links.first).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(links).to_have_count(0)
+    toggle.click()
+    # Mobile WebKit can omit the click when tapping empty space.
+    page.locator("header").dispatch_event("pointerdown")
+    expect(links).to_have_count(0)
+    toggle.click()
+    page.keyboard.press("Shift+Tab")
+    expect(links).to_have_count(0)
+    toggle.click()
+    nav.get_by_role("link", name="Library").click()
+    expect(page.locator("main h1")).to_have_text("My library")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    toggle.click()
+    expect(nav.locator('[aria-current="page"]')).to_have_text("Library")
+    nav.get_by_role("link", name="Library").click()
+    expect(links).to_have_count(0)
+    toggle.click()
+    page.set_viewport_size({"width": 1280, "height": 800})
+    expect(toggle).to_be_hidden()
+    expect(links).to_have_count(4)
+    expect(nav.locator("button")).to_have_attribute("aria-expanded", "false")
+
+
 def accounts(stack, browser):
     alice, bob = secrets.token_urlsafe(6), secrets.token_urlsafe(6)
     outsider = stack.jf.request("/Users/New", {"Name": "outsider", "Password": secrets.token_hex(24)},
@@ -163,14 +202,69 @@ def accounts(stack, browser):
     stack.call("/api/admin/users", {"action": "create"}, alice_session, 403)
 
     page = browser.new_page(base_url="http://" + stack.address)
+    api_requests = []
+
+    def record_api(request):
+        if "/api/" in request.url:
+            api_requests.append(request.url)
+
+    page.on("request", record_api)
     page.goto("/login")
+    expect(page.locator("#root #signin")).to_be_visible()
+    page.remove_listener("request", record_api)
+    assert not api_requests, api_requests
     page.fill("#signin [name=username]", "drew")
     page.fill("#signin [name=password]", stack.password)
     page.click("#signin button")
     page.wait_for_url("/")
-    page.goto("/account")
+    # Signed-in pages share the same WASM instance, including history navigation.
+    page.wait_for_selector("nav")
+    page.evaluate("window.sameDocument = true")
+    mobile_navigation(page)
+    page.get_by_role("link", name="Account", exact=True).click()
+    expect(page.get_by_role("tab")).to_have_text(["Overview", "Security", "Members", "Server"])
+    expect(page.get_by_role("tabpanel")).to_have_accessible_name("Overview")
+    expect(page.locator("#usage")).to_be_visible(timeout=20000)
+    expect(page.locator("#change")).to_be_hidden()
+    expect(page.locator("#members")).to_be_hidden()
+    page.go_back()
+    expect(page.locator("main h1")).to_have_text("My library")
+    page.go_forward()
+    page.set_viewport_size({"width": 320, "height": 800})
+    overview = page.get_by_role("tab", name="Overview")
+    overview.press("End")
+    expect(page.get_by_role("tab", name="Server", selected=True)).to_be_focused()
+    expect(page.get_by_role("tabpanel")).to_have_accessible_name("Server")
     expect(page.locator("#health")).to_contain_text("connected", timeout=20000)
+    expect(page.locator("#resources h2")).to_have_text(["Storage", "Downloads", "Streaming"])
+    page.get_by_role("button", name="Refresh activity").click()
+    expect(page.locator("#logout")).to_be_enabled(timeout=20000)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.evaluate("window.sameDocument")
+    page.get_by_role("tab", name="Server").press("Home")
+    expect(overview).to_be_focused()
+    overview.press("ArrowRight")
+    expect(page.get_by_role("tab", name="Security", selected=True)).to_be_focused()
+    expect(page.locator("#sessions")).to_contain_text("This browser")
+    page.fill("#change [name=current]", "current")
+    page.fill("#change [name=next]", "first")
+    page.fill("#change [name=confirm]", "second")
+    page.click("#change button")
+    expect(page.locator("#status")).to_have_text("New passwords do not match.")
+    page.get_by_role("tab", name="Members").click()
+    expect(page.locator("#status")).to_be_empty()
+    expect(page.locator("#create")).to_be_hidden()
+    alice_row = page.locator("#members li").filter(has_text="alice")
+    expect(alice_row.locator("summary").first).to_contain_text("used")
+    expect(alice_row.get_by_text("Disable", exact=True)).to_be_hidden()
+    alice_row.locator("strong").click()
+    expect(alice_row.get_by_text("Disable", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("summary").filter(has_text="Create member").click()
     page.fill("#create [name=username]", "bob")
+    page.get_by_role("tab", name="Overview").click()
+    page.get_by_role("tab", name="Members").click()
+    expect(page.locator("#create [name=username]")).to_have_value("bob")
     page.fill("#create [name=password]", bob)
     page.click("#create button")
     expect(page.locator("#status")).to_contain_text("bob can now sign in", timeout=30000)
@@ -246,7 +340,7 @@ def movie_rows(stack, browser, alice, bob, one, extra):
             page.set_viewport_size({"width": width, "height": 800})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (path, width)
         if path == "/downloads":
-            expect(page.locator("movie-files article")).to_have_count(2)
+            expect(page.locator("article[data-file]")).to_have_count(2)
             expect(page.get_by_role("button", name="Remove download")).to_have_count(1)
             row.get_by_role("button", name="Clear match").click()
             expect(row.get_by_role("button", name="Match movie")).to_be_visible()
@@ -285,6 +379,22 @@ def download(stack, browser, passwords, phase):
     key, value = alice.split("=", 1)
     context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
     page = context.new_page()
+
+    # Title requests stream progress before the outcome. Avoid external title sources.
+    def no_sources(route):
+        assert route.request.post_data_json == {"video": "tt0063350", "intent": "both"}
+        events = [
+            {"type": "searched", "found": 0, "sources": []},
+            {"type": "failed", "error": {"code": "none", "message": "No sources available."}, "tried": []},
+        ]
+        route.fulfill(content_type="application/x-ndjson", body="".join(json.dumps(e) + "\n" for e in events))
+
+    page.route("**/api/title/play", no_sources)
+    page.goto("/library?video=tt0063350")
+    page.click("#both")
+    expect(page.locator("#status")).to_have_text("No sources available.")
+    expect(page.locator("#keep")).to_be_enabled()
+    page.unroute("**/api/title/play", no_sources)
     for width in (320, 1280):
         page.set_viewport_size({"width": width, "height": 800})
         page.goto("/downloads")
@@ -294,8 +404,23 @@ def download(stack, browser, passwords, phase):
         for key in ("x", "y", "width"):
             assert request[key] == downloads[key], (width, request, downloads)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("window.sameDocument = true")
     page.click("#keep")
+    page.wait_for_url("/library")
+    expect(page.locator("#request")).to_have_count(0)
     expect(page.locator("#library li")).to_have_count(1, timeout=30000)
+    page.get_by_role("link", name="Account", exact=True).click()
+    expect(page.locator("#usage")).to_contain_text("pending downloads")
+    expect(page.get_by_role("tab")).to_have_text(["Overview", "Security"])
+    expect(page.locator("#admin")).to_have_count(0)
+    expect(page.locator("#resources")).to_have_count(0)
+    page.get_by_role("tab", name="Overview").press("ArrowLeft")
+    expect(page.get_by_role("tab", name="Security", selected=True)).to_be_focused()
+    expect(page.locator("#change")).to_be_visible()
+    page.go_back()
+    expect(page.locator("#library li")).to_have_count(1)
+    expect(page.locator("#request")).to_have_count(0)
+    assert page.evaluate("window.sameDocument")
     context.close()
     one, = stack.call("/api/requests", cookie=alice)
     job = one["id"]
@@ -392,7 +517,7 @@ def imports(stack, browser, passwords, alice, bob, movie):
     assert stack.wait_stage(alice, "available")["item"] == item["item"]
     assert video.stat().st_nlink == 3
     print("Passed: outage recovery, private Jellyfin playback, one inode, subtitles, retry and browser link")
-    return video, other, b, second
+    return video, other, b, second, item["item"]
 
 
 def eventually(condition, description, timeout=45):
@@ -404,7 +529,7 @@ def eventually(condition, description, timeout=45):
     raise AssertionError(description)
 
 
-def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
+def cleanup(stack, browser, alice, bob, movie, video, other, token, second, first_id):
     source, = (stack.data / "data/data/plays").rglob(video.name)
     assert source.samefile(video)
     source.unlink()
@@ -456,8 +581,12 @@ def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
     row.get_by_role("button", name="Replace").click()
     expect(page.locator("#library li")).to_have_count(1)
     page.close()
+    def unlisted(item):
+        return not stack.jf.request("/Items?recursive=true&ids=" + item, token=stack.key)["Items"]
+
+    eventually(lambda: unlisted(first_id), "remove Alice's Jellyfin entry", 10)
+    assert not video.parent.exists()
     stack.restart()
-    eventually(lambda: not video.exists(), "remove Alice's link")
     assert other.samefile(source) and source.stat().st_nlink == 2
     stack.playback(second["item"], token)
     stack.manage("disable", id=identity)
@@ -469,8 +598,13 @@ def cleanup(stack, browser, alice, bob, movie, video, other, token, second):
     eventually(lambda: "alice" not in stack.members(), "resume account deletion")
     eventually(lambda: not list(video.parent.parent.rglob("*.mp4")), "finish private cleanup")
     stack.playback(second["item"], token)
+    # A nonempty directory must survive, and a scan must still retire the missing movie.
+    keep = other.parent / "notes.txt"
+    keep.write_text("keep")
     stack.call("/api/requests/cancel", {"id": movie["id"], "file": movie["file"]}, bob)
     stack.restart()
+    eventually(lambda: unlisted(second["item"]), "rescan Bob's nonempty movie folder")
+    assert keep.read_text() == "keep"
     try:
         eventually(lambda: not other.exists() and not source.exists(), "release last source and link", 25)
     except AssertionError:
@@ -491,7 +625,10 @@ def resources(stack, browser, bob):
     key, value = stack.admin.split("=", 1)
     page.context.add_cookies([{"name":key, "value":value, "url":"http://" + stack.address}])
     page.goto("/account")
+    page.get_by_role("tab", name="Server").click()
     expect(page.locator("#resources")).to_contain_text("imported media")
+    page.get_by_role("tab", name="Members").click()
+    page.locator("#members").get_by_text("bob", exact=True).click()
     page.get_by_text("Download limits", exact=True).click()
     page.locator("[name=allowed]").uncheck()
     page.get_by_text("Save limits", exact=True).click()
