@@ -1,0 +1,233 @@
+/// Private Jellyfin downloads and temporary streams.
+namespace web
+
+@derive(Copy)
+pub enum LibraryAction { Download, Retry, Replace, Remove }
+
+pub enum LibraryMsg {
+    Poll, Listed,
+    Request { watch: bool },
+    Act { key: str, action: LibraryAction },
+    Played { visit: u32, watch: bool, title: bool },
+    Changed { visit: u32 },
+}
+
+pub struct LibraryPage {
+    rows: Vec<web.api.MediaRequest> = []
+    loaded: bool = false
+    busy: bool = false
+    problem: str = ""
+    read_error: str = ""
+    poll: Option<Timer> = .None
+    reading: u32 = 0
+}
+
+fn App.library_mounted(mut a: App) needs { Page } {
+    name_tab("Library · Drewh Movies")
+    a.library_read()
+    a.library.poll = a.every(4000.0, .Library(.Poll))
+}
+
+fn App.library_leave(mut a: App) needs { Page } {
+    a.clear(a.library.poll)
+    a.library = LibraryPage {}
+}
+
+fn App.library_read(mut a: App) needs { Page } {
+    if a.library.reading == 0 { a.library.reading = a.ask("/api/requests", .Library(.Listed)) }
+}
+
+fn App.library_begin(mut a: App) needs { Page } {
+    // Never let a poll from before a mutation overwrite its result.
+    a.stop(a.library.reading)
+    a.library.reading = 0
+    a.library.problem = ""
+    a.library.busy = true
+}
+
+fn App.library_request(mut a: App, watch: bool) needs { Page } {
+    if a.route is .Library { request: .Some(target) } {
+        let w = web.wire.Writer.new()
+        let title = target is .Video(_)
+        match target {
+            .Video(id) => w.text("video", id),
+            .Reference(id) => w.text("ref", id),
+        }
+        w.text("intent", if watch { "both" } else { "library" })
+        a.library_begin()
+        let _ = a.net.send(mut a.slots, web.net.Ask {
+            path: if title { "/api/title/play" } else { "/api/play" },
+            body: w.done(), want: if title { .Lines } else { .Whole }, scope: a.scope,
+        }, .Library(.Played { visit: a.scope, watch, title }))
+    }
+}
+
+fn library_key(r: web.api.MediaRequest) -> str { "${r.id}:${r.file}" }
+fn replaceable(r: web.api.MediaRequest) -> bool { r.intent != "stream" && r.stage == "available" }
+
+fn confirmed(question: str) -> bool needs { Page } { web.js.GLOBAL.call("confirm", [web.js.text(question)]).truthy() }
+
+fn App.library_act(mut a: App, key: str, action: LibraryAction, ev: web.js.Val) needs { Page } {
+    let row = a.library.rows.find { r => library_key(r) == key } ?? return
+    let w = web.wire.Writer.new()
+    w.count("file", row.file)
+    let path = "/api/requests/cancel"
+    if action is .Download {
+        path = "/api/play"
+        w.text("ref", row.id)
+        w.text("intent", "library")
+    } else {
+        w.text("id", row.id)
+        match action {
+            .Retry => path = "/api/requests/retry",
+            .Remove => if row.intent != "stream" && !confirmed("Remove ${row.name} from your library?") { return },
+            .Replace => {
+                let select = ev.get("currentTarget").call("closest", [web.js.text("li")]).call("querySelector", [web.js.text("select")])
+                let choice = select.get("value").to_text()
+                let next = a.library.rows.find { r => replaceable(r) && library_key(r) == choice && choice != key } ?? {
+                    a.library.problem = "Select a replacement that is ready in Jellyfin."
+                    return
+                }
+                if !confirmed("Keep ${next.name} and remove ${row.name} from your library?") { return }
+                w.text("replacement", next.id)
+                w.count("index", next.file)
+            }
+            _ => {}
+        }
+    }
+    a.library_begin()
+    let _ = a.ask_on(path, w.done(), .Library(.Changed { visit: a.scope }))
+}
+
+fn App.library_played(mut a: App, play: web.api.PlayInfo, watch: bool) needs { Page } {
+    // Back from the player should show the library without the completed request.
+    navigate(mut a, "/library", true)
+    if watch { navigate(mut a, web.route.watch(play.id, .Some(play.video.index)), false) }
+}
+
+fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.api.Reply) needs { Page } {
+    match m {
+        .Poll => {
+            a.quiet = true
+            if !a.library.busy && !web.js.document().get("hidden").truthy() { a.library_read() }
+        }
+        .Listed => {
+            a.library.reading = 0
+            match (try reply.read<Vec<web.api.MediaRequest>>()) {
+                .Ok(rows) => {
+                    a.library.read_error = ""
+                    a.library.rows = rows
+                    a.library.loaded = true
+                }
+                .Err(e) => a.library.read_error = e.message,
+            }
+        }
+        .Request { watch } => if !a.library.busy { a.library_request(watch) },
+        .Act { key, action } => if !a.library.busy { a.library_act(key, action, ev) },
+        .Played { visit, watch, title } => {
+            if visit != a.scope || !a.library.busy { return }
+            if title {
+                match (try reply.read<web.api.PlayMessage>()) {
+                    .Ok(.Playing { play, .. }) => { a.library_played(play, watch); return },
+                    .Ok(.Failed { error, .. }) => a.library.problem = error.message,
+                    .Ok(_) => { a.quiet = true; return },
+                    .Err(e) => a.library.problem = e.message,
+                }
+            } else {
+                match (try reply.read<web.api.PlayInfo>()) {
+                    .Ok(play) => { a.library_played(play, watch); return },
+                    .Err(e) => a.library.problem = e.message,
+                }
+            }
+            a.library.busy = false
+            a.library_read()
+        }
+        .Changed { visit } => {
+            if visit != a.scope { return }
+            a.library.busy = false
+            if !(reply is .Answer { status: 200, .. }) {
+                a.library.problem = match reply {
+                    .Answer { status, body } => web.api.error_of(status, body).message,
+                    _ => "Request failed. Please try again.",
+                }
+            }
+            a.library_read()
+        }
+    }
+}
+
+fn library_button(r: web.api.MediaRequest, label: str, action: LibraryAction, busy: bool) -> web.dom.Node needs { Page } {
+    press(button_class(.Secondary, .Medium), .Library(.Act { key: library_key(r), action }), [disabled(busy)], [txt(label)])
+}
+
+fn library_row(r: web.api.MediaRequest, ready: [web.api.MediaRequest], busy: bool) -> web.dom.Node needs { Page } {
+    let key = library_key(r)
+    let error = if r.error.is_empty() { "" } else { " · ${r.error}" }
+    let progress = "${r.stage} · ${web.format.bytes(r.verified.to_f64())} / ${web.format.bytes(r.size.to_f64())}$error"
+    let kids: Vec<web.dom.Node> = [
+        div("w-full min-w-0 wrap-anywhere", [
+            link(web.route.watch(r.id, .Some(r.file)), "text-action hover:text-ink", [], [txt(r.name)]),
+            say("small", "block text-sm text-soft", progress),
+            if r.stage == "available" && !r.url.is_empty() {
+                el("a", "text-sm text-action hover:text-ink", [set("href", r.url), set("rel", "noreferrer")], [txt("Open in Jellyfin")])
+            } else { none() },
+        ]),
+    ]
+    if r.intent == "stream" { kids.push(library_button(r, "Download", .Download, busy)) }
+    if !r.error.is_empty() || r.stage == "scanning" { kids.push(library_button(r, "Retry", .Retry, busy)) }
+    if replaceable(r) && ready.len > 1 {
+        let options: Vec<web.dom.Node> = [el("option", "", [set("value", "")], [txt("Select downloaded replacement")])]
+        for other in ready {
+            let id = library_key(other)
+            if id == key { continue }
+            let short = other.id[0..std.num.min<u64>(8, other.id.len())]
+            options.push(el("option", "", [set("value", id)], [txt("${other.name} · $short")]).keyed(id))
+        }
+        kids.push(el("select", "min-w-0 max-w-full rounded-lg bg-raised px-3 py-2 text-sm text-ink", [
+            set("aria-label", "Replacement for ${r.name}"), disabled(busy),
+        ], options))
+        kids.push(library_button(r, "Replace", .Replace, busy))
+    }
+    kids.push(library_button(r, if r.verified < r.size { "Cancel" } else { "Remove" }, .Remove, busy))
+    box("li", "flex flex-wrap items-center gap-2 py-4", kids).keyed(key)
+}
+
+fn library_prompt(busy: bool) -> web.dom.Node needs { Page } {
+    el("section", "pb-6", [set("id", "request")], [
+        say("h2", "text-lg font-medium text-ink", "Download to Jellyfin"),
+        say("p", "py-4 text-sm text-soft", "Keep this movie in your private library. Once the download starts, you can close this tab."),
+        div("flex flex-wrap gap-2", [
+            press(button_class(.Primary, .Medium), .Library(.Request { watch: false }), [set("id", "keep"), disabled(busy)], [txt("Download")]),
+            press(button_class(.Secondary, .Medium), .Library(.Request { watch: true }), [set("id", "both"), disabled(busy)], [txt("Play and download")]),
+        ]),
+    ])
+}
+
+fn library_view(a: App) -> web.dom.Node needs { Page } {
+    let p = a.library
+    let ready = [r.clone() for r in p.rows if replaceable(r)]
+    let kept: Vec<web.dom.Node> = []
+    let streams: Vec<web.dom.Node> = []
+    let size: u64 = 0
+    for r in p.rows {
+        let node = library_row(r, ready, p.busy)
+        if r.intent == "stream" { streams.push(node) } else {
+            kept.push(node)
+            size += r.size
+        }
+    }
+    let summary = if !p.loaded { "" } else if kept.is_empty() { "No movies downloaded yet." } else {
+        let noun = if kept.len() == 1 { "movie" } else { "movies" }
+        "${kept.len()} $noun · ${web.format.bytes(size.to_f64())}"
+    }
+    let status = if p.busy { "Working…" } else if !p.problem.is_empty() { p.problem.clone() } else { p.read_error.clone() }
+    collection_page(a, .Library, [
+        if a.route is .Library { request: .Some(_) } { library_prompt(p.busy) } else { none() },
+        say("h1", "text-lg font-medium text-ink", "My library"),
+        el("p", "text-sm text-pencil", [set("id", "usage")], [txt(summary)]),
+        el("p", if p.busy { "text-sm text-soft" } else { "text-sm text-error" }, [set("role", "status"), set("id", "status")], [txt(status)]),
+        el("ul", "divide-y divide-white/8", [set("id", "library")], kept),
+        say("h2", "pt-6 text-lg font-medium text-ink", "Temporary streams"),
+        el("ul", "divide-y divide-white/8", [set("id", "streams")], streams),
+    ])
+}

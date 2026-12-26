@@ -116,7 +116,7 @@ pub fn hint_of(error: web.api.Error, classes: [u8]) -> web.dom.Node needs { Page
 }
 
 @derive(Copy, Eq)
-pub enum Tab { Search, Downloads, Library, Devices, Elsewhere }
+pub enum Tab { Search, Downloads, Library, Account, Devices, Elsewhere }
 
 fn page_layout(a: App, current: Tab, main: web.dom.Node) -> web.dom.Node needs { Page } {
     div("mx-auto flex min-h-dvh max-w-4xl flex-col px-page pb-16", [header(a, current), main])
@@ -150,8 +150,8 @@ pub fn header(a: App, current: Tab) -> web.dom.Node needs { Page } {
                 txt("Downloads"),
                 if active > 0 { say("span", "text-action tabular-nums", web.text.glue([" ", web.text.whole(active)])) } else { none() },
             ]),
-            el("a", item, [set("href", "/library"), set_if(current == Tab.Library, "aria-current", "page")], [txt("Library")]),
-            el("a", item, [set("href", "/account")], [txt("Account")]),
+            link("/library", item, [set_if(current == Tab.Library, "aria-current", "page")], [txt("Library")]),
+            link("/account", item, [set_if(current == Tab.Account, "aria-current", "page")], [txt("Account")]),
         ]),
     ])
 }

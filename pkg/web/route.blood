@@ -12,11 +12,17 @@ pub enum Route {
     Torrents { query: str, everything: bool },
     Watch { target: str, file: Option<u32> },
     Downloads,
-    Library,
+    Login,
+    Account,
+    Library { request: Option<Download> },
     /// The phones and TVs that watch from this machine, and the code that adds one.
     Devices,
     Missing,
 }
+
+/// The optional prompt on the library page targets either a title or a torrent.
+@derive(Eq, Show)
+pub enum Download { Video(str), Reference(str) }
 
 /// A page keeps its state while this stays the same.
 pub fn Route.place(r: Route) -> str {
@@ -27,7 +33,13 @@ pub fn Route.place(r: Route) -> str {
         .Torrents { .. } => "torrents",
         .Watch { target, file } => match file { .Some(f) => web.text.glue(["watch ", target, " ", web.text.whole(f.to_u64())]), .None => web.text.glue(["watch ", target]) },
         .Downloads => "downloads",
-        .Library => "library",
+        .Login => "login",
+        .Account => "account",
+        .Library { request } => match request {
+            .Some(.Video(id)) => "library video $id",
+            .Some(.Reference(id)) => "library ref $id",
+            .None => "library",
+        },
         .Devices => "devices",
         .Missing => "missing",
     }
@@ -79,7 +91,13 @@ pub fn parse(path: str, search: str) -> Route {
             return .Watch { target: parts[1].clone(), file }
         },
         "downloads" => if n == 1 { return .Downloads },
-        "library" => if n == 1 { return .Library },
+        "login" => if path == "/login" { return .Login },
+        "account" => if n == 1 { return .Account },
+        "library" => if n == 1 {
+            let request: Option<Download> = if get.first("video") is .Some(id) && !id.is_empty() { .Some(.Video(id)) }
+                else if get.first("ref") is .Some(id) && !id.is_empty() { .Some(.Reference(id)) } else { .None }
+            return .Library { request }
+        },
         "devices" => if n == 1 { return .Devices },
         _ => {}
     }
@@ -153,4 +171,17 @@ test "a page's address reads back as the page" {
     assert watch("a b/(c)", .Some(3)) == "/watch/a%20b%2F(c)?file=3"
     assert title("tt1", .Some(2), .Some("tt1:2:3")) == "/title/tt1?season=2&sources=tt1%3A2%3A3"
     assert torrents("", true) == "/torrents?all=1"
+}
+
+test "account pages and download prompts use the app router" {
+    assert parse("/login", "") == Route.Login
+    assert parse("/account", "") == Route.Account
+    assert parse("/library", "") == Route.Library { request: .None }
+    assert parse("/library", "?video=&ref=") == parse("/library", "")
+    let reference = parse("/library", "?ref=magnet%3A%3Fxt%3D1%26dn%3DA%2BB")
+    assert reference == Route.Library { request: .Some(.Reference("magnet:?xt=1&dn=A+B")) }
+    let video = parse("/library", "?video=tt0903747:3:5")
+    assert video == Route.Library { request: .Some(.Video("tt0903747:3:5")) }
+    assert reference.place() != video.place()
+    assert video.place() != parse("/library", "").place()
 }

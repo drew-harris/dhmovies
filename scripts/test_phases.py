@@ -151,13 +151,38 @@ def accounts(stack, browser):
     stack.call("/api/admin/users", {"action": "create"}, alice_session, 403)
 
     page = browser.new_page(base_url="http://" + stack.address)
+    api_requests = []
+
+    def record_api(request):
+        if "/api/" in request.url:
+            api_requests.append(request.url)
+
+    page.on("request", record_api)
     page.goto("/login")
+    expect(page.locator("#root #signin")).to_be_visible()
+    page.remove_listener("request", record_api)
+    assert not api_requests, api_requests
     page.fill("#signin [name=username]", "drew")
     page.fill("#signin [name=password]", stack.password)
     page.click("#signin button")
     page.wait_for_url("/")
-    page.goto("/account")
+    # Signed-in pages share the same WASM instance, including history navigation.
+    page.wait_for_selector("nav")
+    page.evaluate("window.sameDocument = true")
+    page.get_by_role("link", name="Library", exact=True).click()
+    expect(page.locator("main h1")).to_have_text("My library")
+    page.get_by_role("link", name="Account", exact=True).click()
+    expect(page.locator("#sessions")).to_contain_text("This browser")
+    page.go_back()
+    expect(page.locator("main h1")).to_have_text("My library")
+    page.go_forward()
     expect(page.locator("#health")).to_contain_text("connected", timeout=20000)
+    assert page.evaluate("window.sameDocument")
+    page.fill("#change [name=current]", "current")
+    page.fill("#change [name=next]", "first")
+    page.fill("#change [name=confirm]", "second")
+    page.click("#change button")
+    expect(page.locator("#status")).to_have_text("New passwords do not match.")
     page.fill("#create [name=username]", "bob")
     page.fill("#create [name=password]", bob)
     page.click("#create button")
@@ -215,6 +240,22 @@ def download(stack, browser, passwords, phase):
     key, value = alice.split("=", 1)
     context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
     page = context.new_page()
+
+    # Title requests stream progress before the outcome. Avoid external title sources.
+    def no_sources(route):
+        assert route.request.post_data_json == {"video": "tt0063350", "intent": "both"}
+        events = [
+            {"type": "searched", "found": 0, "sources": []},
+            {"type": "failed", "error": {"code": "none", "message": "No sources available."}, "tried": []},
+        ]
+        route.fulfill(content_type="application/x-ndjson", body="".join(json.dumps(e) + "\n" for e in events))
+
+    page.route("**/api/title/play", no_sources)
+    page.goto("/library?video=tt0063350")
+    page.click("#both")
+    expect(page.locator("#status")).to_have_text("No sources available.")
+    expect(page.locator("#keep")).to_be_enabled()
+    page.unroute("**/api/title/play", no_sources)
     for width in (320, 1280):
         page.set_viewport_size({"width": width, "height": 800})
         page.goto("/downloads")
@@ -224,8 +265,18 @@ def download(stack, browser, passwords, phase):
         for key in ("x", "y", "width"):
             assert request[key] == downloads[key], (width, request, downloads)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("window.sameDocument = true")
     page.click("#keep")
+    page.wait_for_url("/library")
+    expect(page.locator("#request")).to_have_count(0)
     expect(page.locator("#library li")).to_have_count(1, timeout=30000)
+    page.get_by_role("link", name="Account", exact=True).click()
+    expect(page.locator("#usage")).to_contain_text("pending downloads")
+    expect(page.locator("#admin")).to_have_count(0)
+    page.go_back()
+    expect(page.locator("#library li")).to_have_count(1)
+    expect(page.locator("#request")).to_have_count(0)
+    assert page.evaluate("window.sameDocument")
     context.close()
     one, = stack.call("/api/requests", cookie=alice)
     job = one["id"]

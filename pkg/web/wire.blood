@@ -325,7 +325,7 @@ impl Wire for core.Error {
     }
 }
 impl Wire for web.api.Error {
-    fn of(mut r: Reader, v: u32) -> web.api.Error { web.api.Error { code: need(mut r, v, "code"), message: need(mut r, v, "message"), hint: maybe(mut r, v, "hint") } }
+    fn of(mut r: Reader, v: u32) -> web.api.Error { web.api.Error { code: maybe<str>(mut r, v, "code") ?? "internal", message: need(mut r, v, "message"), hint: maybe(mut r, v, "hint") } }
 }
 
 impl Wire for core.TitleKind { fn of(mut r: Reader, v: u32) -> core.TitleKind { [core.TitleKind.Film, .Series][r.one_of(v, "film series")] } }

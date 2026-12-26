@@ -45,7 +45,12 @@ def exercise(compose, data):
     def login(pw, expected=200, name="drew"):
         return request("/api/auth/login", expected, {"username": name, "password": pw})
 
-    request("/", 303)
+    request("/login", 200)
+    request("/assets/missing.wasm", 404)
+    for path in ("/", "/account", "/library", "/library?video=tt0063350"):
+        request(path, 303)
+    for path in ("/api/auth/me", "/api/requests", "/api/usage", "/api/admin/users"):
+        request(path, 401)
     request("/api/jobs", 401, cookie="torrential_device=" + secrets.token_hex(32))
     request("/engine", 401, {})
     request("/api/pair", 410, {"code": "123456"})
