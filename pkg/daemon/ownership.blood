@@ -22,41 +22,70 @@ pub fn Devices.can_read(d: Devices, who: SignedIn, job: core.TorrentId, index: u
 
 /// Grant only the video that actually started and its matching subtitles.
 /// Hold the SQLite write lock while checking the session and recording the files.
-pub fn Devices.claim(d: Devices, who: SignedIn, play: daemon.web.PlayInfo, card: Option<core.TitleCard>) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
-    let done: Result<(),core.Error> = d.managing.with { mut _one => try d.record_claim(who,play,card) }
+pub fn Devices.claim(d: Devices, who: SignedIn, play: daemon.web.PlayInfo, card: Option<core.TitleCard>, episode: Option<core.Episode> = .None) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+    let done: Result<(),core.Error> = d.managing.with { mut _one => try d.record_claim(who,play,card,episode) }
     done?
 }
 
-fn Devices.record_claim(d: Devices, who: SignedIn, play: daemon.web.PlayInfo, card: Option<core.TitleCard>) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+fn Devices.record_claim(d: Devices, who: SignedIn, play: daemon.web.PlayInfo, card: Option<core.TitleCard>, episode: Option<core.Episode>) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let job = play.job.id
     let files: Vec<daemon.StreamedFile> = [play.video.clone()]
-    for sub in play.subtitles { files.push(sub.clone()) }
-    let done: Result<(), core.Error> = d.conn.with { mut conn => try record_files(conn,d.db.path,who,job,files,card,"stream") }
+    for sub in play.subtitles {
+        if episode.is_some() && core.episode_in(sub.path,play.job.name ?? "") != episode { continue }
+        files.push(sub.clone())
+    }
+    let done: Result<(), core.Error> = d.conn.with { mut conn => try record_files(conn,d.db.path,who,job,files,card,"stream",episode) }
     done?
 }
 
-pub fn record_files(conn: daemon.Conn, path: str, who: SignedIn, job: core.TorrentId, files: Vec<daemon.StreamedFile>, card: Option<core.TitleCard>, intent: str) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
-    let video = files[0].index.to_i64()
+pub fn record_files(conn: daemon.Conn, path: str, who: SignedIn, job: core.TorrentId, files: Vec<daemon.StreamedFile>, card: Option<core.TitleCard>, intent: str,
+    episode: Option<core.Episode> = .None, episodes: Vec<(core.Episode,Vec<u32>)> = []) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+    let claims: Vec<(Option<core.Episode>,Vec<daemon.StreamedFile>)> = []
+    if episodes.is_empty() { claims.push((episode,files.clone())) }
+    for (e,indices) in episodes {
+        let parts: Vec<daemon.StreamedFile> = []
+        for index in indices { parts.push(files.find({ f => f.index == index }) ?? fail inaccessible()) }
+        if parts.is_empty() { fail inaccessible() }
+        claims.push((.Some(e),parts))
+    }
     let title = match card { .Some(c) => c.id.text(), .None => "" }
     let snapshot: bsqlite.OwnedVal = match card { .Some(c) => val(core.json.encode(c)), .None => .Null }
     let now = daemon.log.now()
     let done: Result<bool, bsqlite.Error> = try { conn.transaction<bool>({ mut tx =>
             if tx.value("SELECT 1 FROM users JOIN sessions ON sessions.user_id=users.jellyfin_id WHERE sessions.id=?1 AND users.jellyfin_id=?2 AND users.enabled=1 AND sessions.expires>?3 AND users.role=?4",
                 [val(who.session),val(who.user.id),.Int(now),val(who.user.role)])?.is_none() { return false }
+            // Check every mapping before writing any of the pack's claims.
+            for (episode,parts) in claims {
+                let video = parts[0].index.to_i64()
+                if episode is .Some(e) {
+                    if tx.value("SELECT 1 FROM media_requests WHERE user_id=?1 AND job=?2 AND video=?3 AND (title<>?4 OR season IS NULL OR season<>?5 OR episode<>?6)",
+                        [val(who.user.id),val(job.hex()),.Int(video),val(title),.Int(e.season.to_i64()),.Int(e.episode.to_i64())])?.is_some() { return false }
+                } else if intent != "stream" && tx.value("SELECT 1 FROM media_requests WHERE user_id=?1 AND job=?2 AND video=?3 AND season IS NOT NULL",
+                    [val(who.user.id),val(job.hex()),.Int(video)])?.is_some() { return false }
+            }
             for file in files {
                 tx.run("INSERT OR IGNORE INTO user_downloads VALUES (?1,?2,?3)", [val(who.user.id),val(job.hex()),.Int(file.index.to_i64())])?
             }
-            // A stream can be claimed before its movie is known. Never replace an
-            // existing match or reset import state when joining the same file.
-            tx.run("INSERT INTO media_requests(user_id,job,video,intent,name,size,created,title,card) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(user_id,job,video) DO UPDATE SET title=excluded.title,card=excluded.card WHERE excluded.card IS NOT NULL AND media_requests.card IS NULL AND (media_requests.title='' OR media_requests.title=excluded.title)",
-                [val(who.user.id),val(job.hex()),.Int(video),val(intent),val(files[0].path),.Int(files[0].size.to_i64()),.Int(now),val(title),snapshot])?
             if intent != "stream" {
                 tx.run("INSERT OR IGNORE INTO managed_jobs(job) VALUES (?1)",[val(job.hex())])?
                 tx.run("UPDATE managed_jobs SET abandoned=NULL WHERE job=?1",[val(job.hex())])?
-                tx.run("UPDATE media_requests SET intent=?4 WHERE user_id=?1 AND job=?2 AND video=?3 AND intent='stream'", [val(who.user.id),val(job.hex()),.Int(video),val(intent)])?
             }
-            for file in files {
-                tx.run("INSERT OR IGNORE INTO request_files VALUES (?1,?2,?3,?4,?5)", [val(who.user.id),val(job.hex()),.Int(video),.Int(file.index.to_i64()),.Int(file.size.to_i64())])?
+            for (episode,parts) in claims {
+                let video = parts[0].index.to_i64()
+                // A stream can be claimed before its movie is known. Never replace an
+                // existing match or reset import state when joining the same file.
+                tx.run("INSERT INTO media_requests(user_id,job,video,intent,name,size,created,title,card) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(user_id,job,video) DO UPDATE SET title=excluded.title,card=excluded.card WHERE excluded.card IS NOT NULL AND media_requests.card IS NULL AND (media_requests.title='' OR media_requests.title=excluded.title)",
+                    [val(who.user.id),val(job.hex()),.Int(video),val(intent),val(parts[0].path),.Int(parts[0].size.to_i64()),.Int(now),val(title),snapshot.clone()])?
+                if episode is .Some(e) {
+                    tx.run("UPDATE media_requests SET season=?4,episode=?5 WHERE user_id=?1 AND job=?2 AND video=?3",
+                        [val(who.user.id),val(job.hex()),.Int(video),.Int(e.season.to_i64()),.Int(e.episode.to_i64())])?
+                }
+                if intent != "stream" {
+                    tx.run("UPDATE media_requests SET intent=?4 WHERE user_id=?1 AND job=?2 AND video=?3 AND intent='stream'", [val(who.user.id),val(job.hex()),.Int(video),val(intent)])?
+                }
+                for file in parts {
+                    tx.run("INSERT OR IGNORE INTO request_files VALUES (?1,?2,?3,?4,?5)", [val(who.user.id),val(job.hex()),.Int(video),.Int(file.index.to_i64()),.Int(file.size.to_i64())])?
+                }
             }
             true
         })? }
@@ -92,6 +121,7 @@ pub struct MediaRequest {
     pub item: str
     pub url: str = ""
     pub title: str
+    pub episode: Option<core.Episode> = .None
     pub card: Option<core.TitleCard> = .None
     pub matched: bool = false
     pub release: str = ""
@@ -99,13 +129,14 @@ pub struct MediaRequest {
 }
 
 pub fn Devices.requests(d: Devices, user: str) -> Vec<MediaRequest> needs { std.sys.Fs } fails { core.Error } {
-    let result = d.rows("SELECT r.job,r.video,r.name,r.intent,r.size,r.stage,r.error,r.item,r.title,coalesce(r.display_card,r.card),r.display_card IS NOT NULL,j.name FROM media_requests r JOIN jobs j ON j.id=r.job WHERE r.user_id=?1 ORDER BY r.created DESC,r.job,r.video", [val(user)])?
+    let result = d.rows("SELECT r.job,r.video,r.name,r.intent,r.size,r.stage,r.error,r.item,r.title,coalesce(r.display_card,r.card),r.display_card IS NOT NULL,j.name,r.season,r.episode FROM media_requests r JOIN jobs j ON j.id=r.job WHERE r.user_id=?1 ORDER BY r.created DESC,r.job,r.video", [val(user)])?
     let out: Vec<MediaRequest> = []
     for r in result.rows {
         out.push(MediaRequest { id: r.vals[0].as_str() ?? fail inaccessible(), file: (r.vals[1].as_i64() ?? fail inaccessible()).to_u32(),
             name: r.vals[2].as_str() ?? "", intent: r.vals[3].as_str() ?? "", size: (r.vals[4].as_i64() ?? 0).to_u64(),
             stage: r.vals[5].as_str() ?? "", error: r.vals[6].as_str() ?? "", item: r.vals[7].as_str() ?? "", title: r.vals[8].as_str() ?? "",
             card: read_card(r.vals[9].as_str()), matched: r.vals[10].as_i64() == .Some(1),
+            episode: match r.vals[12].as_i64() { .Some(s) => .Some(core.Episode { season: s.to_u32(), episode: (r.vals[13].as_i64() ?? fail inaccessible()).to_u32() }), .None => .None },
             release: core.text.sanitize(r.vals[11].as_str() ?? "") })
     }
     out

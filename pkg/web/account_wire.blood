@@ -83,11 +83,34 @@ impl Wire for core.Quality {
 impl Wire for web.api.MediaRequest {
     fn of(mut r: Reader, v: u32) -> web.api.MediaRequest {
         web.api.MediaRequest {
+            episode: maybe(mut r,v,"episode"),
             id: need(mut r, v, "id"), file: need(mut r, v, "file"), name: need(mut r, v, "name"),
             intent: need(mut r, v, "intent"), size: need(mut r, v, "size"), verified: need(mut r, v, "verified"),
             stage: need(mut r, v, "stage"), error: need(mut r, v, "error"), url: need(mut r, v, "url"),
             title: need(mut r, v, "title"), card: maybe(mut r, v, "card"), matched: need(mut r, v, "matched"),
             release: need(mut r, v, "release"), quality: need(mut r, v, "quality"),
         }
+    }
+}
+
+impl Wire for web.api.SeasonPreview {
+    fn of(mut r: Reader, v: u32) -> web.api.SeasonPreview {
+        web.api.SeasonPreview {
+            token: need(mut r,v,"token"), total: need(mut r,v,"total"), saved: need(mut r,v,"saved"),
+            queued: need(mut r,v,"queued"), count: need(mut r,v,"count"), bytes: need(mut r,v,"bytes"),
+            mappings: need(mut r,v,"mappings"), gaps: need(mut r,v,"gaps"), remaining: maybe(mut r,v,"remaining"),
+        }
+    }
+}
+
+impl Wire for web.api.SeasonSource {
+    fn of(mut r: Reader, v: u32) -> web.api.SeasonSource {
+        web.api.SeasonSource { name: need(mut r,v,"name"), episodes: need(mut r,v,"episodes"), quality: need(mut r,v,"quality") }
+    }
+}
+
+impl Wire for web.api.SeasonStep {
+    fn of(mut r: Reader, v: u32) -> web.api.SeasonStep {
+        web.api.SeasonStep { checked: need(mut r,v,"checked"), plan: maybe(mut r,v,"plan"), problem: need(mut r,v,"problem") }
     }
 }

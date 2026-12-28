@@ -83,3 +83,17 @@ pub fn remove_movie_folder(target: str) needs { host.Held } fails { std.sys.IoEr
     defer parent.close()
     try { parent.remove_folder(name)? } catch { e => if e.kind != std.sys.IoKind.NotFound { fail e } }
 }
+
+/// rmdir can only prune empty directories. Never recurse into a season.
+pub fn prune_tv(target: str) needs { host.Held } fails { std.sys.IoError } {
+    let (season,_) = core.text.rsplit_once(target,"/") ?? return
+    let (show,number) = core.text.rsplit_once(season,"/") ?? return
+    let (tv,name) = core.text.rsplit_once(show,"/") ?? return
+    if !tv.starts_with("/data/libraries/") || !tv.ends_with("/tv") || !number.starts_with("Season ") || !component(name) { return }
+    let series = folder(show,false)?
+    defer series.close()
+    try { series.remove_folder(number)? } catch { e => if e.kind != std.sys.IoKind.NotFound { return } }
+    let root = folder(tv,false)?
+    defer root.close()
+    root.remove_folder(name)?
+}

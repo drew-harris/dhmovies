@@ -33,10 +33,10 @@ pub fn Ctx.ranked_search(c: Ctx, query: core.SearchQuery, heard: std.sync.Shared
     c.recorded(found?)
 }
 
-pub fn Ctx.search(c: Ctx, query: core.SearchQuery) -> core.SearchResult needs { Working } fails { core.Error } {
+pub fn Ctx.search(c: Ctx, query: core.SearchQuery, viewer: Option<daemon.devices.SignedIn> = .None) -> core.SearchResult needs { Working } fails { core.Error } {
     let heard: std.sync.Shared<Feed<search.Progress>> = std.sync.Shared.new(Feed.new<search.Progress>())
     heard.with { h => h.over() }
-    let found: Result<core.SearchResult, core.Error> = try c.search_into(query, heard)
+    let found: Result<core.SearchResult, core.Error> = try c.ranked_search(query, heard, viewer)
     std.sync.Shared.release_with(move heard, { move h => h.close() })
     found?
 }

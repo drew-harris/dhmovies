@@ -1,0 +1,165 @@
+namespace daemon.devices
+
+pub fn Devices.retry_season(d: Devices, who: SignedIn, title: core.TitleId, season: u32) needs { std.sys.Fs } fails { core.Error } {
+    d.execute("UPDATE media_requests SET stage='requested',error='' WHERE user_id=?1 AND title=?2 AND season=?3 AND stage='failed' AND intent<>'stream'",
+        [val(who.user.id),val(title.text()),.Int(season.to_i64())])?
+}
+
+pub fn Devices.cache_listing(d: Devices, id: core.TorrentId, bytes: Vec<u8>) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+    if !bytes.is_empty() {
+        d.execute("INSERT OR IGNORE INTO metainfo(id,bytes,saved_at) VALUES (?1,?2,?3)",[val(id.hex()),.Blob(bytes.clone()),.Int(daemon.log.now())])?
+    }
+}
+
+fn Devices.save_batch(d: Devices, user: str, b: daemon.titles.Batch) needs { std.sys.Fs } fails { core.Error } {
+    d.execute("INSERT OR REPLACE INTO tv_batches VALUES (?1,?2,?3,?4)",
+        [val(user),val(b.card.id.text()),.Int(b.season.to_i64()),val(core.json.encode(b))])?
+}
+
+fn batch_of(raw: str) -> daemon.titles.Batch fails { core.Error } {
+    core.json.decode<daemon.titles.Batch>(raw) ?? fail blocked("Cannot read saved season.")
+}
+
+fn Devices.batches(d: Devices, user: str) -> Vec<daemon.titles.Batch> needs { std.sys.Fs } fails { core.Error } {
+    let result: Vec<daemon.titles.Batch> = []
+    for row in d.rows("SELECT snapshot FROM tv_batches WHERE user_id=?1",[val(user)])?.rows {
+        result.push(batch_of(row.vals[0].as_str() ?? fail inaccessible())?)
+    }
+    result
+}
+
+pub fn Devices.append_gaps(d: Devices, who: SignedIn, mut out: Vec<MediaRequest>) needs { std.sys.Fs } fails { core.Error } {
+    for b in d.batches(who.user.id)? {
+        for e in b.gaps {
+            if out.any({ r => r.intent != "stream" && r.title == b.card.id.text() && r.episode == .Some(e) }) { continue }
+            out.push(MediaRequest { id: "", file: e.episode, episode: .Some(e), title: b.card.id.text(), card: .Some(b.card.clone()),
+                intent: "library", name: e.text(), stage: "failed", size: 0, item: "",
+                error: if b.problem.is_empty() { "No matching source. Add the season again to retry." } else { b.problem.clone() } })
+        }
+    }
+}
+
+pub fn Devices.cancel_batch(d: Devices, who: SignedIn, title: core.TitleId, season: u32) needs { std.sys.Fs } fails { core.Error } {
+    let done: Result<(),core.Error> = d.managing.with { mut _one => try d.stop_batch(who,title,season) }
+    done?
+}
+
+fn Devices.stop_batch(d: Devices, who: SignedIn, title: core.TitleId, season: u32) needs { std.sys.Fs } fails { core.Error } {
+    for b in d.batches(who.user.id)? {
+        if b.card.id != title || b.season != season { continue }
+        for r in d.requests(who.user.id)? {
+            if r.title == title.text() && r.episode is .Some(e) && b.added.contains(e) && r.intent != "stream" && r.stage != "available" {
+                d.release_file(who,r.id,r.file,"",0)?
+            }
+        }
+        d.execute("DELETE FROM tv_batches WHERE user_id=?1 AND title=?2 AND season=?3",[val(who.user.id),val(title.text()),.Int(season.to_i64())])?
+    }
+}
+
+pub fn Devices.confirm_batch(d: Devices, ctx: daemon.Ctx, who: SignedIn, batch: daemon.titles.Batch)
+    needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+    let done: Result<(),core.Error> = d.managing.with { mut _one => try d.accept_batch(ctx,who,batch) }
+    done?
+}
+
+fn Devices.accept_batch(d: Devices, ctx: daemon.Ctx, who: SignedIn, batch: daemon.titles.Batch)
+    needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+    let user = who.user.id.clone()
+    let existing = d.requests(user)?
+    let b = batch.clone()
+    for old in d.batches(user)? {
+        if old.card.id == b.card.id && old.season == b.season {
+            if !old.pending.is_empty() { fail blocked("Season admission is already in progress.") }
+            b.added = old.added.clone()
+        }
+    }
+    let remaining = d.season_room(who)?
+    let total = 0u64
+    for choice in b.pending {
+        if existing.any({ r => r.intent != "stream" && r.title == b.card.id.text() && r.episode == .Some(choice.episode) }) {
+            fail blocked("Library changed. Review the season again.")
+        }
+        if choice.size > d.limits.max_file { fail blocked("An episode exceeds the server download limit.") }
+        total = total.saturating_add(choice.size)
+        if !b.added.contains(choice.episode) { b.added.push(choice.episode) }
+    }
+    if total > remaining { fail blocked("This season would exceed your library quota.") }
+    d.save_batch(user,b)?
+    d.submit_batch(ctx,who,b)?
+}
+
+/// Logical library allowance, including files already reserved by this user.
+/// Physical disk space is checked separately when the owner joins a job.
+pub fn Devices.season_room(d: Devices, who: SignedIn) -> u64 needs { std.sys.Fs } fails { core.Error } {
+    let user = who.user.id.clone()
+    let used: Result<Vec<daemon.Row>,core.Error> = d.conn.with { mut conn => try daemon.charged(d.db.path,conn,user) }
+    let total = 0u64
+    for row in used? { total = total.saturating_add((row.int(2) ?? fail inaccessible()).to_u64()) }
+    let quota = d.limits.quota
+    let allowed = d.limits.downloads_allowed
+    for row in d.rows("SELECT quota,downloads FROM account_limits WHERE user_id=?1",[val(user)])?.rows {
+        quota = (row.vals[0].as_i64() ?? fail inaccessible()).to_u64()
+        allowed = row.vals[1].as_i64() == .Some(1)
+    }
+    if !allowed && !who.user.admin() { fail blocked("Library downloads are disabled.") }
+    quota.saturating_sub(total)
+}
+
+/// Only admit the exact files previewed. The owner checks session, disk,
+/// conflicts and quota again before joining or creating the shared job.
+fn submit_pack(ctx: daemon.Ctx, who: SignedIn, card: core.TitleCard, choices: Vec<daemon.titles.Choice>) fails { core.Error } {
+    let id = core.TorrentId.of_hex(choices[0].job) ?? fail inaccessible()
+    let m = ctx.cached(id) ?? fail blocked("Source expired. Review the season again.")
+    if m.info_hash.id() != id { fail inaccessible() }
+    let files = m.listing()
+    let wanted: Vec<u32> = []
+    let episodes: Vec<(core.Episode,Vec<u32>)> = []
+    for c in choices {
+        let selected = daemon.playback.import_episode(files,core.text.sanitize(m.name),c.episode) ?? fail inaccessible()
+        let indices: Vec<u32> = [selected.video]
+        for sub in selected.subtitles { indices.push(sub) }
+        if indices != c.indices || wanted.contains(selected.video) { fail blocked("Source changed. Review the season again.") }
+        let size = 0u64
+        for index in indices {
+            size = size.saturating_add(files[index.to_u64()].size)
+            if !wanted.contains(index) { wanted.push(index) }
+        }
+        if size != c.size { fail blocked("Source changed. Review the season again.") }
+        episodes.push((c.episode,indices))
+    }
+    let hold = ctx.fresh_hold()
+    let span: core.Span = if choices.len() > 1 { .Season(choices[0].episode.season) } else { .Episode(choices[0].episode) }
+    let link = core.TitleLink { title: card.id.clone(), span, release: .Some(.Torrent(id)) }
+    let play = daemon.PlayCommand { source: .Torrent { metainfo: m, origin: .Cache }, viewer: .Some(who.clone()), episodes,
+        to: .Plays, files: wanted, finish: .Library, title: .Some(daemon.TitlePlay { link, hold, card: .Some(card.clone()) }) }
+    let (job,_) = ctx.start(play)?
+    ctx.played(job.id)?
+}
+
+fn Devices.submit_batch(d: Devices, ctx: daemon.Ctx, who: SignedIn, batch: daemon.titles.Batch)
+    needs { std.sys.Fs } fails { core.Error } {
+    let b = batch.clone()
+    let existing = d.requests(who.user.id)?
+    while !b.pending.is_empty() {
+        let job = b.pending[0].job.clone()
+        let choices = [c.clone() for c in b.pending if c.job == job &&
+            !existing.any({ r => r.intent != "stream" && r.title == b.card.id.text() && r.episode == .Some(c.episode) })]
+        if !choices.is_empty() {
+            if (try submit_pack(ctx,who,b.card,choices)) is .Err(err) {
+                for c in choices { b.gaps.push(c.episode) }
+                b.problem = err.message.clone()
+            }
+        }
+        b.pending.retain({ c => c.job != job })
+        d.save_batch(who.user.id,b)?
+    }
+    if !b.problem.is_empty() { fail blocked(b.problem) }
+}
+
+fn Devices.resume_batches(d: Devices, ctx: daemon.Ctx, member: Managed) needs { std.sys.Fs } fails { core.Error } {
+    for b in d.batches(member.remote)? {
+        if b.pending.is_empty() { continue }
+        let who = SignedIn { user: auth.Identity { id: member.remote.clone(), username: member.username.clone(), role: member.role.clone() }, session: b.session.clone() }
+        d.submit_batch(ctx,who,b)?
+    }
+}

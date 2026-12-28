@@ -45,13 +45,20 @@ fn limits(env: Env) -> Limits fails { core.Error } {
 /// Every persistent selection enters through the single torrent owner, including
 /// stream promotion and reuse of a finished torrent. Its request is recorded
 /// before the owner answers or admits a second request.
-fn Store.admit_user(s: Store, who: daemon.devices.SignedIn, id: core.TorrentId, files: Vec<StreamedFile>, policy: Limits, keep: bool) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+fn Store.admit_user(s: Store, who: daemon.devices.SignedIn, id: core.TorrentId, files: Vec<StreamedFile>, policy: Limits, keep: bool, episodes: Vec<(core.Episode,Vec<u32>)> = []) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let user = who.user.id.clone()
     if rows(s.path,s.conn,"SELECT 1 FROM sessions JOIN users ON users.jellyfin_id=sessions.user_id WHERE sessions.id=?1 AND users.jellyfin_id=?2 AND users.enabled=1 AND expires>?3",
         [text(who.session),text(user),.Int(daemon.log.now())])?.is_empty() { fail daemon.devices.inaccessible() }
     let size: u64 = 0
     for f in files { size = size.saturating_add(f.size) }
-    if size > policy.max_file { fail core.Error.new(.TooLarge,"This selection exceeds the server download limit.") }
+    if size > policy.max_file {
+        if episodes.is_empty() { fail core.Error.new(.TooLarge,"This selection exceeds the server download limit.") }
+        for (_,indices) in episodes {
+            let bytes = 0u64
+            for f in files { if indices.contains(f.index) { bytes = bytes.saturating_add(f.size) } }
+            if bytes > policy.max_file { fail core.Error.new(.TooLarge,"An episode exceeds the server download limit.") }
+        }
+    }
     if !keep { return }
     let quota = policy.quota
     let allowed = policy.downloads_allowed
@@ -72,10 +79,10 @@ pub fn charged(path: str, conn: Conn, user: str) -> Vec<Row> needs { std.sys.Fs 
     rows(path,conn,"SELECT DISTINCT f.job,f.file_index,f.size FROM request_files f JOIN media_requests r ON r.user_id=f.user_id AND r.job=f.job AND r.video=f.video WHERE f.user_id=?1 AND r.intent<>'stream'",[text(user)])?
 }
 
-fn Store.enqueue(s: Store, who: daemon.devices.SignedIn, job: core.TorrentId, files: Vec<StreamedFile>, card: Option<core.TitleCard>, finish: Finish) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
+fn Store.enqueue(s: Store, who: daemon.devices.SignedIn, job: core.TorrentId, files: Vec<StreamedFile>, card: Option<core.TitleCard>, finish: Finish, episodes: Vec<(core.Episode,Vec<u32>)>) needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let _ = kept<i64>(s.path,try s.conn.execute("INSERT OR IGNORE INTO download_queue VALUES (?1,?2)",[hex(job),text(who.user.id)]))?
     if finish is .Library | .Both {
-        daemon.devices.record_files(s.conn,s.path,who,job,files,card,if finish == .Both { "both" } else { "library" })?
+        daemon.devices.record_files(s.conn,s.path,who,job,files,card,if finish == .Both { "both" } else { "library" },.None,episodes)?
     }
 }
 

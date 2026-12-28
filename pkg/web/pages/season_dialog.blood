@@ -1,0 +1,267 @@
+namespace web
+
+struct EpisodeTile { number: u32, state: str, fraction: f64 = 0.0 }
+
+struct SeasonStatus {
+    tiles: Vec<EpisodeTile> = []
+    aired: u64 = 0
+    size: u64 = 0
+    loaded: u64 = 0
+    url: str = ""
+    transfer_error: bool = false
+}
+
+fn SeasonStatus.n(s: SeasonStatus, state: str) -> u64 { s.tiles.count { t => t.state == state } }
+
+/// The preview owns proposed episodes. Only this user's actual request can
+/// advance one to downloading, scanning or ready.
+fn season_status(a: App, id: str, season: core.Season) -> SeasonStatus {
+    let p = a.library
+    let s = SeasonStatus {}
+    let rows = [r.clone() for r in p.rows if r.title == id && !r.id.is_empty() && r.intent != "stream" && r.episode is .Some(e) && e.season == season.number]
+    for info in season.episodes {
+        let e = info.episode
+        if e.episode == 0 { continue }
+        let tile = EpisodeTile { number: e.episode, state: "upcoming" }
+        if info.has_aired {
+            s.aired += 1
+            let planned = p.preview is .Some(plan) && plan.mappings.any({ m => m.episodes.contains(e.episode) })
+            tile.state = if p.resolving != 0 {
+                if s.aired <= p.checked { "checked" } else { "checking" }
+            } else if p.preview.is_none() { "unknown" }
+            else if planned && !p.submitted { "add" }
+            else if planned { "queued" }
+            else if p.preview is .Some(plan) && plan.gaps.contains(e.text()) { "missing" } else { "unknown" }
+            if rows.find({ r => r.episode == .Some(e) }) is .Some(r) {
+                let job = movie_job(a,r)
+                let failed = transfer_failed(job)
+                if r.stage == "available" {
+                    tile.state = "saved"
+                    if s.url.is_empty() { s.url = r.url.clone() }
+                } else if failed || r.stage == "failed" || !r.error.is_empty() {
+                    tile.state = "failed"
+                    if failed { s.transfer_error = true }
+                } else if r.stage == "scanning" || r.stage == "hardlinked" { tile.state = "scanning" }
+                else if r.stage == "verified" || r.stage == "organizing" { tile.state = "organizing" }
+                else if r.stage == "downloading" && (r.verified > 0 || job is .Some(j) && j.status is .Downloading) {
+                    tile.state = "downloading"
+                    if r.size > 0 { tile.fraction = r.verified.to_f64()/r.size.to_f64() }
+                } else { tile.state = "queued" }
+                if !p.submitted || p.preview.is_none() || planned {
+                    s.size += r.size
+                    s.loaded += r.verified
+                }
+            }
+        }
+        s.tiles.push(tile)
+    }
+    s
+}
+
+fn episode_digits(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn season_bytes(size: u64) -> str {
+    if size >= 1_000_000_000 { return "${web.text.fixed(size.to_f64()/1_000_000_000.0,1)} GB" }
+    web.format.bytes(size.to_f64())
+}
+
+/// Compress consecutive numbers without hiding holes in a pack.
+fn episode_ranges(numbers: Vec<u32>) -> str {
+    let ns = numbers.clone()
+    web.sort(mut ns,{ x,y => x < y })
+    let spans: Vec<str> = []
+    let i = 0u64
+    while i < ns.len() {
+        let first = ns[i]
+        while i+1 < ns.len() && ns[i+1] == ns[i]+1 { i += 1 }
+        let label = episode_digits(first)
+        if first != ns[i] { label = "$label–${episode_digits(ns[i])}" }
+        spans.push(label)
+        i += 1
+    }
+    core.text.join(spans,", ")
+}
+
+test "season source ranges keep missing and three digit numbers distinct" {
+    assert episode_ranges([7,4,5,8,100,101,156]) == "04–05, 07–08, 100–101, 156"
+    assert episode_ranges([]) == ""
+}
+
+fn season_sources(plan: web.api.SeasonPreview) -> web.dom.Node needs { Page } {
+    let list: Vec<web.dom.Node> = []
+    let quality = ""
+    let uniform = true
+    for m in plan.mappings {
+        let resolution = match m.quality.resolution { .Some(q) => web.release.resolution(q), .None => "" }
+        if list.is_empty() { quality = resolution } else if quality != resolution { uniform = false }
+        list.push(div("season-source",[
+            say("span","font-semibold text-ink",episode_ranges(m.episodes)),say("span","",m.name),
+        ]))
+    }
+    let count = web.format.count(list.len(),"source")
+    box("details","season-sources",[
+        box("summary","",[
+            say("span","font-semibold text-ink","Sources"),
+            say("span","ml-auto",if uniform && !quality.is_empty() { "$quality · $count" } else { count }),
+            svg(web.icon.CHEVRON_RIGHT_16,"size-4"),
+        ]),
+        div("season-releases",list),
+    ]).keyed("sources")
+}
+
+fn season_bar(fraction: f64) -> web.dom.Node needs { Page } {
+    div("season-meter",[el("span","",[style("width",web.format.percent(fraction))],[])])
+}
+
+fn season_grid(s: SeasonStatus, finding: bool) -> web.dom.Node needs { Page } {
+    let long = s.tiles.len() > 24
+    let tiles: Vec<web.dom.Node> = []
+    let segments: Vec<web.dom.Node> = []
+    for t in s.tiles {
+        let label = if t.state == "add" { "to add" } else { t.state.clone() }
+        let loading = finding && t.state == "checking"
+        let detail = "Episode ${t.number}: $label"
+        tiles.push(el("span","season-tile",[set("data-state",t.state),set("aria-label",detail),set("title",detail)],[
+            if loading { div("season-blank",[]) } else { txt(episode_digits(t.number)) },
+            if t.state == "downloading" { season_bar(t.fraction) } else { none() },
+        ]))
+    }
+    // At phone widths a single pixel gap per episode can consume the
+    // entire bar. Combine adjacent states while retaining their proportions.
+    let start = 0u64
+    while long && start < s.tiles.len() {
+        let state = s.tiles[start].state.clone()
+        let end = start+1
+        while end < s.tiles.len() && s.tiles[end].state == state { end += 1 }
+        segments.push(el("span","",[set("data-state",state),style("flex-grow","${end-start}")],[]))
+        start = end
+    }
+    let grid = el("div","season-grid",[
+        style("--columns","${std.num.min<u64>(8,s.tiles.len())}"),set_if(long,"tabindex","0"),
+        set("role","group"),set("aria-label","Episode status"),
+    ],tiles)
+    if !long { return grid }
+    let missing = [t.number for t in s.tiles if t.state == "missing"]
+    div("season-long",[
+        el("div","season-segments",[set("aria-hidden","true")],segments),
+        if missing.is_empty() { none() } else { say("p","text-error","Missing: ${episode_ranges(missing)}") },
+        box("details","season-breakdown",[
+            box("summary","",[txt("Episode details"),svg(web.icon.CHEVRON_RIGHT_16,"size-4")]),grid,
+        ]).keyed("numbers"),
+    ])
+}
+
+fn season_legend(s: SeasonStatus) -> web.dom.Node needs { Page } {
+    let items: Vec<web.dom.Node> = []
+    for state in ["saved","add","downloading","queued","organizing","scanning","missing","failed","upcoming"] {
+        let count = s.n(state)
+        if count == 0 { continue }
+        let label = if state == "add" { "to add" }
+            else if state == "missing" && count == s.aired { "unavailable" }
+            else if state == "saved" && count == s.aired { "ready to watch" } else { state.clone() }
+        items.push(el("span","",[set("data-state",state)],[txt("$count $label")]))
+    }
+    div("season-legend",items)
+}
+
+fn season_dialog(a: App, id: str) -> web.dom.Node needs { Page } {
+    let p = a.library
+    let page = a.kept.pages.get(id) ?? return none()
+    let season = page.details.seasons.find({ x => x.number == p.season }) ?? return none()
+    let s = season_status(a,id,season)
+    let loading = p.resolving != 0
+    let future = s.tiles.len() > s.aired
+    let missing = s.n("missing")
+    let failed = s.n("failed")
+    let saved = s.n("saved")
+    let add = s.n("add")
+    let bytes = match p.preview { .Some(plan) => if plan.count > 0 { plan.bytes } else { s.size }, .None => s.size }
+    let sub = if future { "${s.aired} of ${s.tiles.len()} aired" } else { web.format.count(s.aired,"episode") }
+    if loading {
+        sub = if p.checked == 0 { "Finding episodes…" } else { "Checking files · ${p.checked} of ${s.aired}" }
+    } else if bytes > 0 { sub = "$sub · ${season_bytes(bytes)}" }
+    let body: Vec<web.dom.Node> = [
+        div("season-head",[
+            div("season-poster",[
+                blank(.Series),
+                picture(a,web.api.art_url(id,.Poster),"absolute inset-0 size-full object-cover",none()),
+            ]),
+            div("season-title",[
+                say("h2","",page.details.card.name),
+                say("p","","Season ${p.season}"),
+                el("p","",[set("role","status")],[txt(sub)]),
+            ]),
+            press("season-close",.Library(.Cancel),[set("aria-label","Close"),disabled(p.busy),set("autofocus","")],[svg(web.icon.X_MARK_20,"size-5")]),
+        ]),
+        season_grid(s,loading && p.checked == 0),
+    ]
+    let action = none()
+    let again = LibraryMsg.Season { title: id.clone(), season: p.season }
+    let primary = "season-primary"
+    let error = ""
+    let note = ""
+    if loading {
+        if p.checked == 0 {
+            body.push(div("flex items-center gap-2",[spinner("size-4"),txt("Looking for season packs and episodes…")]))
+        } else {
+            body.push(season_bar(p.checked.to_f64()/s.aired.to_f64()))
+            note = "Matching episodes and subtitles…"
+        }
+    } else {
+        if p.preview.is_some() { body.push(season_legend(s)) }
+        if !p.problem.is_empty() {
+            let reason = core.text.ascii_lower(p.problem)
+            if reason.contains("quota") || reason.contains("disk") || reason.contains("space") || reason.contains("storage") {
+                error = "Not enough storage"
+                note = p.problem.clone()
+                action = link("/library",primary,[],[txt("Manage storage")])
+            } else {
+                error = p.problem.clone()
+                if reason.contains("timed out") { note = "No episodes were added. Try searching again." }
+                action = press(primary,.Library(again),[],[txt("Try again")])
+            }
+        } else if add > 0 && p.preview is .Some(plan) && plan.remaining is .Some(room) && plan.bytes > room {
+            error = "Not enough storage"
+            note = "Free up ${season_bytes(plan.bytes-room)}. You have ${season_bytes(room)} available."
+            action = link("/library",primary,[],[txt("Manage storage")])
+        } else if add > 0 || p.busy {
+            if future { note = "Add this season again when new episodes air." }
+            action = press(primary,.Library(.ConfirmSeason),[disabled(p.busy)],[txt(if p.busy { "Adding…" } else { "Add to Jellyfin" })])
+        } else if s.n("unknown") > 0 {
+            error = if p.read_error.is_empty() { "" } else { "Couldn’t refresh the Library." }
+            note = if p.read_error.is_empty() { "Checking your Library…" } else { p.read_error.clone() }
+            action = press(primary,.Library(again),[],[txt("Check again")])
+        } else if failed > 0 {
+            let nums = [web.text.whole(t.number.to_u64()) for t in s.tiles if t.state == "failed"]
+            error = "${if failed == 1 { "Episode" } else { "Episodes" }} ${web.format.list(nums)} couldn’t be added"
+            if saved > 0 { note = "${web.format.count(saved,"episode")} ready to watch." }
+            action = if s.transfer_error { link("/library",primary,[],[txt("View in Library")]) }
+                else { press(primary,.Library(.RetrySeason),[],[txt("Retry ${web.format.count(failed,"episode")}")]) }
+        } else if saved == s.aired {
+            note = if future { "All aired episodes are ready. Add this season again when new episodes air." } else { "All episodes are ready in Jellyfin." }
+            action = if s.url.is_empty() { link("/library",primary,[],[txt("View in Library")]) }
+                else { el("a",primary,[set("href",s.url),set("rel","noreferrer")],[txt("Open in Jellyfin")]) }
+        } else if missing + saved == s.aired {
+            error = "No matching sources found"
+            note = "Check again later for new releases."
+            action = press(primary,.Library(again),[],[txt("Try again")])
+        } else {
+            if s.n("downloading") > 0 && s.size > 0 {
+                body.push(season_bar(s.loaded.to_f64()/s.size.to_f64()))
+                note = "${season_bytes(s.loaded)} of ${season_bytes(s.size)} downloaded"
+            } else if s.n("scanning") > 0 {
+                let nums = [web.text.whole(t.number.to_u64()) for t in s.tiles if t.state == "scanning"]
+                note = "Waiting for Jellyfin to index ${if nums.len() == 1 { "episode" } else { "episodes" }} ${web.format.list(nums)}."
+            } else if s.n("organizing") > 0 { note = "Organizing episodes for Jellyfin…" }
+            else { note = "Downloads will start automatically." }
+            action = link("/library",primary,[],[txt("View in Library")])
+        }
+    }
+    if !error.is_empty() { body.push(el("p","text-error font-semibold",[set("role","alert")],[txt(error)])) }
+    if !note.is_empty() { body.push(say("p","",note)) }
+    if add > 0 && p.preview is .Some(plan) && !plan.mappings.is_empty() && error.is_empty() { body.push(season_sources(plan)) }
+    el("dialog","season-dialog",[
+        set("id","request"),set("data-overlay",""),set("aria-label","Add to Jellyfin"),
+        ready(.Library(.Show)),on("cancel",.Library(.Cancel)),on("click",.Library(.Backdrop)),
+    ],[div("season-scroll",body),if loading { none() } else { div("season-footer",[action]) }])
+}

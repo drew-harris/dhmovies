@@ -18,6 +18,7 @@ pub fn file_route(name: str) -> bool {
 pub fn user_route(name: str) -> bool {
     match name {
         "requests" | "requests/match" | "requests/cancel" | "requests/retry" | "search" | "title/sources" | "title/play" | "title/art" | "titles" | "title" | "watched" | "watched/forget"
+        | "season/preview" | "season/resolve" | "season/confirm" | "season/cancel" | "season/retry"
         | "library" | "home" | "play" | "version" | "jobs" | "files" | "events" | "remove" | "me" | "preferences" | "tvs" => true,
         _ => file_route(name),
     }
@@ -31,6 +32,7 @@ pub fn answer(mut c: daemon.http.Connection, ctx: daemon.Ctx, request: daemon.ht
         (.Post, "search") => return search(mut c, ctx, request)?,
         (.Get, "title/sources") => return sources(mut c, ctx, request, asker)?,
         (.Post, "title/play") => return title_play(mut c, ctx, request, asker)?,
+        (.Post, "season/resolve") => return resolve_season(mut c,ctx,request)?,
         (.Get, "title/art") => return art(mut c, ctx, request)?,
         (.Get, "events") => return events(mut c, ctx, request)?,
         (.Get, "stream") => return stream(mut c, ctx, request)?,
@@ -61,6 +63,7 @@ fn respond(ctx: daemon.Ctx, request: daemon.http.Request, route: str, asker: dae
         (.Post, "cast/control") => cast_control(ctx, body<CastControl>(request)?, body<core.CastAction>(request)?)?,
         (.Get, "titles") => titles_named(request)?,
         (.Get, "title") => title_page(ctx, request)?,
+        (.Post, "season/preview" | "season/confirm" | "season/cancel" | "season/retry") => season_request(ctx,request,route)?,
         (.Post, "watched") => watched(ctx, body<Position>(request)?, request.viewer)?,
         (.Post, "watched/forget") => forget(ctx, body<Forget>(request)?, request.viewer)?,
         (.Post, "library") => shelve(ctx, body<Shelve>(request)?, request.viewer)?,
@@ -92,6 +95,7 @@ fn respond(ctx: daemon.Ctx, request: daemon.http.Request, route: str, asker: dae
                     out[i].stage = if out[i].verified == stream.size { "verified" } else { "downloading" }
                 }
             }
+            ctx.devices.append_gaps(who,mut out)?
             core.json.encode(out)
         }
         (.Post, "requests/match") => {

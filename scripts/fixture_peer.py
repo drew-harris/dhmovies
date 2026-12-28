@@ -38,15 +38,20 @@ base = f"http://{ip}:8123"
 releases = {}
 torrents = {}
 digests = set()
-for key, title in enumerate(["Orchard Test", "Copper", "Willow", "Hilltop", "Meadow"]):
+for key, title in enumerate(["Orchard Test", "Copper", "Willow", "Hilltop", "Meadow", "Harbor Lights"]):
     meta = dict(info, name=f"{title} (2025)")
+    tv = title == "Harbor Lights"
+    if tv:
+        meta["name"] = "Harbor Lights S01"
+        meta["files"] = [dict(entry, path=["Harbor Lights S01E" + suffix])
+                         for entry, suffix in zip(info["files"], ["01.mp4", "01.en.srt", "02.mp4"])]
     digest = sha1(encode(meta)).digest()
     digests.add(digest)
     link = f"/{key}.torrent"
     torrents[link] = encode({"announce": base + "/announce", "info": meta})
     releases[title.lower()] = f"""<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item>
-<title>{title} 2025 1080p</title><link>{base}{link}</link>
-<size>{len(data)}</size><category>2000</category>
+<title>{title} {"S01" if tv else "2025"} 1080p</title><link>{base}{link}</link>
+<size>{len(data)}</size><category>{5000 if tv else 2000}</category>
 <torznab:attr name="infohash" value="{digest.hex()}"/>
 <torznab:attr name="seeders" value="1"/></item></channel></rss>""".encode()
 
@@ -60,6 +65,8 @@ class Index(BaseHTTPRequestHandler):
             body = torrents[self.path]
         else:
             query = parse_qs(urlsplit(self.path).query).get("q", [""])[0].lower()
+            if query.startswith("harbor lights"):
+                query = "harbor lights"
             body = releases.get(query, releases["orchard test"])
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))

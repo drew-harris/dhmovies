@@ -992,6 +992,8 @@ test "an episode ranks before its season pack" {
         ],
     )]
     let result = found(for_title(wanted, core.Profile {}), runs)
+    let packs = found(for_title(wanted, core.Profile { prefer_packs: true }), runs)
+    assert [s.span for s in packs.releases][0] == .Some(.Season(3))
     let spans: Vec<(str, str)> = [(r.name.clone(), match r.span { .Some(s) => s.text(), .None => "" }) for r in result.releases]
     assert spans == [
             ("Breaking.Bad.S03E05.1080p.WEB-DL.DD5.1.H.264", "s3e5"),

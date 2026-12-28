@@ -32,6 +32,12 @@ fn movies_migrations() -> Vec<str> {
         // A cancellation can cascade through media_requests before the cleanup worker runs.
         "CREATE TABLE media_items (target TEXT PRIMARY KEY REFERENCES media_links(target) ON DELETE CASCADE, item TEXT NOT NULL, retried INTEGER NOT NULL DEFAULT 0) STRICT;\nINSERT INTO media_items(target,item) SELECT l.target,r.item FROM media_links l JOIN media_requests r ON r.user_id=l.user_id AND r.job=l.job AND r.video=l.video WHERE l.file_index=l.video AND r.item<>'';",
         "ALTER TABLE media_requests ADD COLUMN card TEXT;\nALTER TABLE media_requests ADD COLUMN display_card TEXT;\nALTER TABLE media_requests ADD COLUMN lookup_after INTEGER NOT NULL DEFAULT 0;\nCREATE INDEX missing_cards ON media_requests(lookup_after,title) WHERE card IS NULL AND title<>'';",
+        "CREATE INDEX claims_job ON request_files(job,file_index);
+        ALTER TABLE media_requests ADD COLUMN season INTEGER;
+        ALTER TABLE media_requests ADD COLUMN episode INTEGER;
+        CREATE UNIQUE INDEX library_episode ON media_requests(user_id,title,season,episode) WHERE intent<>'stream' AND season IS NOT NULL;
+        CREATE TABLE tv_batches(user_id TEXT NOT NULL REFERENCES users(jellyfin_id) ON DELETE CASCADE, title TEXT NOT NULL, season INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(user_id,title,season)) STRICT;
+        CREATE TABLE tv_folders(user_id TEXT NOT NULL REFERENCES users(jellyfin_id) ON DELETE CASCADE, title TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY(user_id,title)) STRICT;",
     ]
 }
 

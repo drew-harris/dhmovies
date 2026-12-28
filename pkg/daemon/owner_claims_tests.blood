@@ -1,0 +1,49 @@
+namespace daemon
+
+fn Hub.claim_pack(h: Hub, t: daemon.fake.TorrentFile, user: str, first: u32) fails { core.Error } {
+    let who = daemon.devices.SignedIn { user: auth.Identity { id: user.clone(), username: user.clone(), role: "user" }, session: user.clone() }
+    let play = PlayCommand { source: by_file(t), viewer: .Some(who), to: .Plays, files: [first,first+1], finish: .Library }
+    let _ = h.ask<(core.Job, Metainfo)>({ move reply => .Play { play: play.clone(), reply: move reply } })?
+}
+
+fn shared_pack(root: str, swarm: daemon.fake.Swarm) needs { Rigged } fails { core.Error, std.sys.IoError } {
+    let t = made(0x53,"Pack",[("E01.mkv",MI),("E01.srt",100),("E02.mkv",MI),("E02.srt",100),("E03.mkv",MI),("E03.srt",100)])
+    let path = "$root/state.db"
+    let _ = Db.connect(path)?
+    for u in ["a","b"] {
+        let _ = run(path,"INSERT INTO users VALUES ('$u','$u','user',1,0)")?
+        let _ = run(path,"INSERT INTO sessions VALUES ('$u','$u','$u',0,4102444800)")?
+    }
+    let _ = boot(root,Setting {},swarm,{ _,h => went(try {
+        scope {
+            let first = fork { went(try h.claim_pack(t,"a",0)) }
+            went(try h.claim_pack(t,"a",2))
+            first.join_ok()
+        }
+        h.claim_pack(t,"b",2)?
+        h.claim_pack(t,"b",4)?
+        expect(h.jobs().len() == 1)
+        let _ = run(path,"DELETE FROM user_downloads WHERE user_id='a' AND file_index>=2")?
+        nap(1250)
+        let selected = match h.jobs()[0].selection { .Patterns(p) => p.len(), .All => 0 }
+        expect(selected == 6)
+        expect(swarm.selected(t.info_hash.id()) == [true,true,true,true,true,true])
+    }) })
+    let _ = run(path,"DELETE FROM user_downloads WHERE user_id='b'")?
+    let _ = boot(root,Setting {},swarm,{ _,h => went(try {
+        nap(1250)
+        expect(h.jobs()[0].selection == .Patterns(["E01.mkv","E01.srt"]))
+        expect(swarm.selected(t.info_hash.id()) == [true,true,false,false,false,false])
+        let _ = run(path,"DELETE FROM user_downloads")?
+        nap(1250)
+        expect(h.jobs()[0].status.is_stopped())
+        h.claim_pack(t,"b",4)?
+        expect(h.jobs()[0].selection == .Patterns(["E03.mkv","E03.srt"]))
+    }) })
+}
+
+test "shared pack claims accumulate and recover after cancellation and restart" {
+    provide { std.sys.Host, std.os.Libc, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake } {
+        provide { Disk.Fake(plenty()) } { rigged(0,{ root, swarm => shared_pack(root,swarm)? })? }
+    }
+}

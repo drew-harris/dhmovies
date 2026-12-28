@@ -277,6 +277,43 @@ test "title play: an episode in a season pack plays the file whose name reads as
     }
 }
 
+fn season_from_pack(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, search: std.sync.Shared<daemon.fake.Search>) needs { Served } fails { core.Error } {
+    let path = "${r.root}/state.db"
+    let _ = run(path,"INSERT INTO users VALUES ('a','alice','user',1,0)")?
+    let _ = run(path,"INSERT INTO sessions VALUES ('a','a','a',0,4102444800)")?
+    let who = daemon.devices.SignedIn { user: auth.Identity { id: "a", username: "alice", role: "user" }, session: "a" }
+    swarm.publish(harbor_pack())
+    let id = core.TitleId.parse("tt9999901")?
+    expect((try daemon.titles.preview(ctx,who,id,0)) is .Err(_))
+    let preview = daemon.titles.preview(ctx,who,id,1)?
+    expect(search.with { s => s.searches() } == 1)
+    expect(preview.pending.len() == 3 && preview.bytes == 2700 * MI + 40000)
+    expect(ctx.jobs([])?.is_empty() && ctx.devices.requests("a")?.is_empty())
+    let _ = run(path,"INSERT INTO account_limits VALUES ('a',1,1)")?
+    expect((try ctx.devices.confirm_batch(ctx,who,preview)) is .Err(_))
+    expect(ctx.jobs([])?.is_empty() && ctx.devices.requests("a")?.is_empty())
+    let _ = run(path,"DELETE FROM account_limits")?
+    ctx.devices.confirm_batch(ctx,who,preview)?
+    let jobs = ctx.jobs([])?
+    expect(jobs.len() == 1)
+    expect(jobs[0].selection is .Patterns(p) && p.len() == 4)
+    let requests = ctx.devices.requests("a")?
+    expect(requests.len() == 3 && requests.any({ row => row.episode == .Some(core.Episode { season: 1, episode: 2 }) && row.file == 1 }))
+    let again = daemon.titles.preview(ctx,who,id,1)?
+    expect(again.pending.is_empty() && again.queued == 3)
+    expect((try ctx.devices.confirm_batch(ctx,who,preview)) is .Err(_))
+    ctx.devices.cancel_batch(who,id,1)?
+    expect(ctx.devices.requests("a")?.is_empty())
+}
+
+test "season preview and admission reuse a pack and isolate individual episode claims" {
+    provide { std.sys.Host, std.os.Libc, host.NetworkCalls, assets.Carried, host.Disk, std.tasks.Tasks = std.tasks.PoolTasks, Torrents.Fake, Nowhere, NoWeb, daemon.fake.Films(true), NoSubtitles } {
+        searching(pack_search(), { made_up => provide { Disk.Fake(plenty()), daemon.fake.Scripts(made_up) } {
+            rigged(0, { root, swarm => serve(root, Setting {}, swarm, Exposure {}, { r, ctx => went(try season_from_pack(r,ctx,swarm,made_up)) })? })?
+        } })?
+    }
+}
+
 fn here_first(r: Rig, ctx: Ctx, swarm: daemon.fake.Swarm, made_up: std.sync.Shared<daemon.fake.Search>) needs { Served } fails { core.Error } {
     let _ = ctx.here_for(r, of_night(swarm)[3], "tt0063350")?
     alike(ctx.titled("tt0063350", .None, .None)?, plays_from_here("night_of_the_living_dead", "a4a4a4"))

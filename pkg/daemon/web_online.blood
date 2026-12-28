@@ -8,6 +8,7 @@ const FOUND_KEPT: u64 = 64
 
 /// What the API remembers between requests.
 pub struct State {
+    previews: std.sync.Mutex<daemon.media.Kept<str,daemon.titles.Batch>>
     /// What the online sources have for each file asked about, with where each subtitle is.
     found: std.sync.Mutex<daemon.media.Kept<(core.TorrentId, u32), Searched>>
     /// Online subtitles as WebVTT, by file and subtitle ID.
@@ -16,13 +17,15 @@ pub struct State {
 
 pub fn State.new() -> State {
     State {
+        previews: std.sync.Mutex.new<daemon.media.Kept<str,daemon.titles.Batch>>(daemon.media.Kept.new<str,daemon.titles.Batch>(64)),
         found: std.sync.Mutex.new<daemon.media.Kept<(core.TorrentId, u32), Searched>>(daemon.media.Kept.new<(core.TorrentId, u32), Searched>(FOUND_KEPT)),
         converted: std.sync.Mutex.new<daemon.media.Kept<(core.TorrentId, u32, str), Vec<u8>>>(daemon.media.Kept.new<(core.TorrentId, u32, str), Vec<u8>>(SUBTITLES_KEPT)),
     }
 }
 
 pub fn State.close(move s: State) {
-    let State { found, converted } = s
+    let State { found, converted, previews } = s
+    let _ = std.sync.Mutex.into_inner(move previews)
     let _ = std.sync.Mutex.into_inner(move found)
     let _ = std.sync.Mutex.into_inner(move converted)
 }

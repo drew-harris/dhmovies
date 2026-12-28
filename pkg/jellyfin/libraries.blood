@@ -26,7 +26,14 @@ pub struct Item {
     @core.Wire(rename: "Id") pub id: str
     @core.Wire(rename: "Name") pub name: str
     @core.Wire(rename: "Path") pub path: Option<str> = .None
+    @core.Wire(rename: "ParentIndexNumber") season: Option<u32> = .None
+    @core.Wire(rename: "IndexNumber") number: Option<u32> = .None
+    @core.Wire(rename: "SeriesId") series: Option<str> = .None
+    @core.Wire(rename: "ProviderIds") providers: Option<Providers> = .None
 }
+
+@derive(core.Wire)
+struct Providers { @core.Wire(rename: "Imdb") imdb: Option<str> = .None }
 
 @derive(core.Wire)
 struct Items { @core.Wire(rename: "Items") items: Vec<Item> }
@@ -54,11 +61,33 @@ pub fn Client.media_added(c: Client, path: str) needs { Network } fails { core.E
 /// Use Jellyfin's user-scoped view, including library permissions. Matching
 /// the full path avoids accepting a different user's copy of the same title.
 pub fn Client.movie(c: Client, user: str, library: str, path: str) -> Option<str> needs { Network } fails { core.Error } {
+    c.media_item(user,library,path,.None,"")?
+}
+
+pub fn Client.media_item(c: Client, user: str, library: str, path: str, episode: Option<core.Episode>, title: str) -> Option<str> needs { Network } fails { core.Error } {
     let start: u64 = 0
+    let kind = if episode.is_some() { "Episode" } else { "Movie" }
     loop {
-        let query = "userId=${id(user)?}&parentId=${id(library)?}&includeItemTypes=Movie&recursive=true&fields=Path&startIndex=$start&limit=200"
+        let query = "userId=${id(user)?}&parentId=${id(library)?}&includeItemTypes=$kind&recursive=true&fields=Path&startIndex=$start&limit=200"
         let found = decode<Items>(c.admin("GET","/Items?$query","")?)?
-        for item in found.items { if item.path == .Some(path.clone()) { return .Some(id(item.id)?) } }
+        for item in found.items {
+            if item.path != .Some(path.clone()) { continue }
+            if episode is .Some(e) {
+                if item.season != .Some(e.season) || item.number != .Some(e.episode) {
+                    fail core.Error.new(.JobConflict,"Jellyfin assigned a different episode number. Expected ${e.text()}.")
+                }
+                if item.series is .Some(series) {
+                    let lookup = "/Items?userId=${id(user)?}&ids=${id(series)?}&fields=ProviderIds"
+                    let parents = decode<Items>(c.admin("GET",lookup,"")?)?
+                    for parent in parents.items {
+                        if parent.providers is .Some(p) && p.imdb is .Some(imdb) && !imdb.is_empty() && imdb != title {
+                            fail core.Error.new(.JobConflict,"Jellyfin identified a different series for ${e.text()}.")
+                        }
+                    }
+                }
+            }
+            return .Some(id(item.id)?)
+        }
         if found.items.len() < 200 { return .None }
         start += found.items.len()
     }

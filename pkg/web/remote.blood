@@ -240,6 +240,15 @@ fn App.remote_pressed(mut a: App, ev: web.js.Val) needs { Page } {
         let page = within.same(body())
         let target: Option<web.js.Val> = .None
         if from is .Some(f) {
+            if f.is(".season-grid") && (way == .Down || way == .Up) {
+                let top = f.get_number("scrollTop")
+                let height = f.get_number("clientHeight")
+                if way == .Down && top + height < f.get_number("scrollHeight") - 1.0 || way == .Up && top > 0.0 {
+                    let _ = ev.call("preventDefault", [])
+                    f.set("scrollTop", web.js.num(top + if way == .Down { height } else { -height }))
+                    return
+                }
+            }
             let c = controls(within)
             let here = spot_of(f)
             while target.is_none() { if nearest(here, way, c.spots) is .Some(i) { target = c.pick(i) } else { break } }

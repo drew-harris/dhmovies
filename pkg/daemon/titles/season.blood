@@ -1,0 +1,146 @@
+namespace daemon.titles
+
+/// A preview stores immutable torrent identities and file indices. The browser
+/// only receives a summary and a session-bound handle to this snapshot.
+@derive(core.Wire)
+pub struct Choice {
+    pub episode: core.Episode
+    pub job: str
+    pub indices: Vec<u32>
+    pub size: u64
+    pub release: str
+}
+
+@derive(core.Wire)
+pub struct Batch {
+    pub card: core.TitleCard
+    pub season: u32
+    pub aired: Vec<core.Episode>
+    pub pending: Vec<Choice> = []
+    pub added: Vec<core.Episode> = []
+    pub gaps: Vec<core.Episode> = []
+    pub saved: u64 = 0
+    pub queued: u64 = 0
+    pub bytes: u64 = 0
+    pub session: str = ""
+    pub created: i64 = 0
+    pub problem: str = ""
+}
+
+pub fn aired_in(details: core.TitleDetails, season: u32) -> Vec<core.Episode> fails { core.Error } {
+    if season > 0 && details.card.kind == .Series {
+        for s in details.seasons {
+            if s.number == season {
+                let aired = [info.episode for info in s.episodes if info.has_aired && info.episode.episode > 0]
+                if !aired.is_empty() { return aired }
+            }
+        }
+    }
+    fail core.Error.new(.Usage,"Choose a regular season with aired episodes.")
+}
+
+struct Listing { id: core.TorrentId, name: str, release: str, files: Vec<core.TorrentFile> }
+
+fn Listing.choice(l: Listing, episode: core.Episode) -> Option<Choice> {
+    let match_file = daemon.playback.import_episode(l.files,l.name,episode)?
+    let indices: Vec<u32> = [match_file.video]
+    for sub in match_file.subtitles { indices.push(sub) }
+    let size = 0u64
+    for i in indices { size = size.saturating_add(l.files[i.to_u64()].size) }
+    .Some(Choice { episode, job: l.id.hex(), indices, size, release: l.release.clone() })
+}
+
+fn listing(m: daemon.Metainfo, release: str = "") -> Listing {
+    let name = core.text.sanitize(m.name)
+    Listing { id: m.info_hash.id(), name, release: if release.is_empty() { name.clone() } else { core.text.sanitize(release) }, files: m.listing() }
+}
+
+/// Resolve sequentially so a pack found for the first episode can satisfy
+/// the rest without issuing parallel copies of the same provider request.
+fn choose(ctx: daemon.Ctx, who: daemon.devices.SignedIn, details: core.TitleDetails,
+          e: core.Episode, mut packs: Vec<Listing>) -> Option<Choice> needs { Finding } fails { core.Error } {
+    for l in packs { if l.choice(e) is .Some(c) { return .Some(c) } }
+    let viewer = Option.Some(who.clone())
+    let title = Resolved { details: details.clone(), video: core.VideoRef { title: details.card.id.clone(), episode: .Some(e) }, episode: info_of(details,e) }
+    let q = query(title,ctx.for_viewer(viewer),.External)?
+    q.profile.prefer_packs = true
+    let result = ctx.search(q,viewer)?
+    let timed_out = result.sources.any({ s => s.outcome is .Timeout }) && !result.sources.any({ s => s.outcome.is_ok() })
+    let end = std.sys.Clock.now() + ctx.titles.timing.budget
+    for r in result.releases {
+        if std.tasks.scope_cancelled() { fail given_up() }
+        if std.sys.Clock.now() >= end { timed_out = true; break }
+        if r.failed.is_some() || !(r.span is .Some(span) && span.covers(.Some(e))) { continue }
+        if r.id is .Torrent(id) && packs.any({ l => l.id == id }) { continue }
+        let deadline = std.num.min<u64>(end,std.sys.Clock.now()+ctx.titles.timing.file_list)
+        let (_,m) = match (try files(ctx,r,deadline)) {
+            .Ok(pair) => pair,
+            .Err(err) => { if err.code == .MetadataTimeout { timed_out = true }; continue },
+        }
+        let l = listing(m,r.name)
+        if packs.any({ p => p.id == l.id }) { continue }
+        let chosen = l.choice(e)
+        if chosen.is_some() || !(r.span is .Some(.Episode(_))) {
+            ctx.devices.cache_listing(l.id,m.bytes)?
+            if !(r.span is .Some(.Episode(_))) { packs.push(l) }
+            if chosen.is_some() { return chosen }
+        }
+    }
+    if timed_out { fail core.Error.new(.MetadataTimeout,"The search timed out") }
+    .None
+}
+
+pub fn preview(ctx: daemon.Ctx, who: daemon.devices.SignedIn, id: core.TitleId, season: u32) -> Batch needs { Finding } fails { core.Error } {
+    preview_steps(ctx,who,id,season,{ _ => {} })?
+}
+
+pub fn preview_steps(ctx: daemon.Ctx, who: daemon.devices.SignedIn, id: core.TitleId, season: u32, checked: |u64| -> ()) -> Batch needs { Finding } fails { core.Error } {
+    let details = Catalog.title(id)?.as_of(daemon.log.now())
+    let batch = Batch { card: details.card.clone(), season, aired: aired_in(details,season)?, session: who.session.clone() }
+    let rows = ctx.devices.requests(who.user.id)?
+    let packs: Vec<Listing> = []
+    let problem: Option<core.Error> = .None
+    let count = 0u64
+    for e in batch.aired {
+        if std.tasks.scope_cancelled() { fail given_up() }
+        count += 1
+        if count > 1 { checked(count-1) }
+        if rows.find({ r => r.title == id.text() && r.episode == .Some(e) && r.intent != "stream" }) is .Some(row) {
+            if row.stage == "available" { batch.saved += 1 } else { batch.queued += 1 }
+            continue
+        }
+        let selected: Option<Choice> = .None
+        for r in rows {
+            if r.title != id.text() || r.episode != .Some(e) || r.intent != "stream" { continue }
+            let job = core.TorrentId.of_hex(r.id) ?? continue
+            let info = ctx.metadata(.Job(job),std.sys.Clock.now()+ctx.titles.timing.file_list) ?? continue
+            let c = listing(info.metainfo).choice(e) ?? continue
+            if c.indices[0] == r.file { selected = .Some(c); break }
+        }
+        if selected.is_none() {
+            match (try choose(ctx,who,details,e,mut packs)) {
+                .Ok(found) => selected = found,
+                .Err(err) => problem = .Some(err),
+            }
+        }
+        if selected is .Some(c) {
+            batch.bytes = batch.bytes.saturating_add(c.size)
+            batch.pending.push(c)
+        } else { batch.gaps.push(e) }
+    }
+    // A later episode's search may have uncovered a pack that fills an
+    // earlier gap. Retry against those listings without another search.
+    for e in batch.gaps.clone() {
+        for l in packs {
+            if l.choice(e) is .Some(c) {
+                batch.bytes = batch.bytes.saturating_add(c.size)
+                batch.pending.push(c)
+                batch.gaps.retain({ missing => missing != e })
+                break
+            }
+        }
+    }
+    if batch.pending.is_empty() && !batch.gaps.is_empty() && problem is .Some(err) { fail err }
+    batch.created = daemon.log.now()
+    batch
+}

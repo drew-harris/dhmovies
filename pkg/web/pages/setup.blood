@@ -46,7 +46,7 @@ fn welcome_view() -> web.dom.Node needs { Page } {
     el("section", "flex flex-col gap-3 rounded-2xl bg-raised p-4 text-sm text-soft", [set("id", "welcome")], [
         say("h2", "text-lg font-medium text-ink", "Welcome to Drewh Movies"),
         say("p", "", "Search for a movie and choose Watch now to stream it here. Bookmark saves the title for later."),
-        say("p", "", "Want to watch on TV? Choose Add to Library. Your movie will appear in Jellyfin automatically. You already have an account: use your Drewh Movies username and password."),
+        say("p", "", "Want to watch on TV? Choose Add to Library for a movie or Add to Jellyfin for a TV season. Use your Drewh Movies username and password in Jellyfin."),
         div("flex flex-wrap gap-2", [
             press(button_class(.Primary, .Medium), .Setup(.Dismiss(false)), [], [txt("Start browsing")]),
             press(button_class(.Secondary, .Medium), .Setup(.Dismiss(true)), [], [txt("Set up my TV")]),
@@ -81,7 +81,7 @@ fn tv_view(a: App) -> web.dom.Node needs { Page } {
         say("h2", "pt-4 font-medium text-ink wrap-anywhere", "3. Sign in as $username"),
         say("p", "text-sm text-soft", "Choose manual sign-in if prompted. Use your Drewh Movies password."),
         say("h2", "pt-6 font-medium text-ink", "4. Find your movies"),
-        say("p", "text-sm text-soft", "Choose Add to Library on a movie here. Once it says Ready in Jellyfin, open your library on the TV. Watch now streams here without adding the movie."),
+        say("p", "text-sm text-soft", "Choose Add to Library on a movie or Add to Jellyfin beside a season. Open Jellyfin on your TV as soon as a movie or episode is ready. Watch now streams here without saving it."),
         div("flex flex-wrap gap-2 pt-4", [
             link("/library", button_class(.Primary, .Medium), [], [txt("View Library")]),
             if available { el("a", button_class(.Secondary, .Medium), [set("href", server), set("rel", "noreferrer")], [txt("Open Jellyfin ↗")]) } else { none() },

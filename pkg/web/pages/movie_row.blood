@@ -6,11 +6,13 @@ fn movie_name(card: core.TitleCard) -> str {
 }
 
 fn movie_title(r: web.api.MediaRequest) -> str {
+    if r.episode is .Some(e) && r.card is .Some(c) { return "${c.name} · ${e.text()}" }
     if r.card is .Some(card) && card.kind == core.TitleKind.Film { return movie_name(card) }
     web.release.readable(web.release.file_name(r.name)).title
 }
 
 fn movie_id(r: web.api.MediaRequest) -> str {
+    if r.episode.is_some() { return r.title.clone() }
     match r.card {
         .Some(card) => if card.kind == core.TitleKind.Film { card.id.text() } else { "" },
         .None => r.title.clone(),
@@ -87,7 +89,9 @@ fn movie_source(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest]) 
         facts.push(say("dd", "min-w-0 wrap-anywhere", value))
     }
     let actions: Vec<web.dom.Node> = []
-    if !id.is_empty() {
+    if r.episode is .Some(e) {
+        actions.push(link(web.route.title(id,.Some(e.season),.None),button_class(.Secondary,.Medium),[],[txt("View season")]))
+    } else if !id.is_empty() {
         actions.push(link(web.route.title(id, .None, .Some(id.clone())), button_class(.Secondary, .Medium), [], [txt("Browse other sources")]))
     }
     if !(r.card is .Some(card) && card.kind == core.TitleKind.Series) {
@@ -178,7 +182,7 @@ fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], com
     let edition = movie_edition(r)
     let duplicate = p.copies.get("$title · $edition") is .Some(true)
     let cover = movie_cover(a, id, if compact { "w-12" } else { "w-16 sm:w-24" })
-    let href = web.route.title(id, .None, .None)
+    let href = web.route.title(id, match r.episode { .Some(e) => .Some(e.season), .None => .None }, .None)
     let label = if compact { "text-base font-medium text-ink" } else { "text-lg font-medium text-ink" }
     let actions: Vec<web.dom.Node> = [
         link(web.route.watch(r.id, .Some(r.file)), button_class(if compact { .Secondary } else { .Primary }, .Medium), [], [txt("Watch")]),
@@ -187,7 +191,9 @@ fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], com
         if r.stage == "available" && !r.url.is_empty() {
             actions.push(el("a", button_class(.Secondary, .Medium), [set("href", r.url), set("rel", "noreferrer")], [txt("Open in Jellyfin")]))
         }
-        if r.intent == "stream" {
+        if r.intent == "stream" && r.card is .Some(c) && c.kind == .Series {
+            actions.push(link(href,button_class(.Secondary,.Medium),[],[txt("View season")]))
+        } else if r.intent == "stream" {
             actions.push(press(button_class(.Secondary, .Medium), .Library(.Open {
                 target: .Reference(r.id.clone()), release: movie_title(r), file: .Some(r.file),
             }), [set("aria-haspopup", "dialog"), disabled(p.busy)], [txt("Add to Library")]))

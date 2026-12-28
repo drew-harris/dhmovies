@@ -1,0 +1,40 @@
+namespace daemon
+
+/// Play adds files under the owner lock. A cancellation can also cascade
+/// through a different SQLite connection. Read all claims in one snapshot
+/// on startup and subsequent ticks, including jobs with no remaining owners.
+fn Owner.sync_claims(mut o: Owner) needs { Owning } fails { core.Error } {
+    let claims = rows(o.store.path,o.store.conn,"SELECT DISTINCT q.job,f.file_index FROM download_queue q LEFT JOIN request_files f ON q.job=f.job ORDER BY q.job,f.file_index",[])?
+    let at = 0u64
+    while at < claims.len() {
+        let start = at
+        let key = claims[at].text(0)
+        while at < claims.len() && claims[at].text(0) == key { at += 1 }
+        let id = core.TorrentId.of_hex(key ?? "") ?? continue
+        let i = o.at(id) ?? continue
+        if o.holds.testing(id) || o.jobs[i].claim_after > std.sys.Clock.now() || !(o.jobs[i].record.home is .Plays(play) && !play.by_hand) { continue }
+        if claims[start].int(1).is_none() {
+            o.jobs[i].synced_files = []
+            // An empty Get selection means all files. Stop instead.
+            if o.jobs[i].record.intent is .Running && !o.streamed_now(id) { o.pause([id],.None) }
+            continue
+        }
+        let indices = [(claims[j].int(1) ?? fail daemon.devices.inaccessible()).to_u32() for j in start..at]
+        if o.jobs[i].synced_files == indices { continue }
+        let m = o.jobs[i].metainfo ?? continue
+        let wanted = Vec.filled<bool>(m.files.len(),false)
+        for index in indices {
+            let n = index.to_u64()
+            if n >= m.files.len() { fail daemon.devices.inaccessible() }
+            wanted[n] = true
+        }
+        if o.jobs[i].wanted() != .Some(wanted.clone()) {
+            let patterns = [daemon.glob.escape(core.text.sanitize(m.files[n].path)) for n in 0..wanted.len() if wanted[n]]
+            if (try o.get_existing(id,.Download(id),.Patterns(patterns),.None,false)) is .Err(e) {
+                daemon.log.lost("apply shared file selection",e.line())
+                continue
+            }
+        }
+        o.jobs[i].synced_files = indices
+    }
+}

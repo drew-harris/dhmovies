@@ -1,5 +1,18 @@
 namespace library
 
+pub fn series_folder(card: core.TitleCard) -> str fails { core.Error } {
+    let title = clean(card.name)
+    if card.kind != .Series || title.is_empty() { fail core.Error.new(.Usage,"Missing series metadata.") }
+    let year = match card.year { .Some(y) => " ($y)", .None => "" }
+    "$title$year [imdbid-${card.id.text()}]"
+}
+
+pub fn episode_path(folder: str, e: core.Episode) -> str {
+    let number = core.text.two(e.season.to_u64())
+    let show = match core.text.split_once(folder," [imdbid-") { .Some(pair) => pair.0, .None => folder.clone() }
+    "$folder/Season $number/$show - ${e.text()}"
+}
+
 /// Only the final component comes from the release. Never use its directories.
 pub fn stem(path: str) -> str {
     let name = match core.text.rsplit_once(path,"/") { .Some(p) => p.1, .None => path.clone() }

@@ -1,0 +1,79 @@
+namespace daemon.web
+
+@derive(core.Wire)
+struct SeasonAsk { title: core.TitleId, season: u32, token: str = "" }
+
+@derive(core.Wire)
+struct SeasonPreview {
+    token: str, total: u64, saved: u64, queued: u64, count: u64, bytes: u64,
+    sources: Vec<str>, gaps: Vec<str>, mappings: Vec<Mapping>, remaining: u64
+}
+
+@derive(core.Wire)
+struct Mapping { name: str, episodes: Vec<u32>, quality: core.Quality }
+
+@derive(core.Wire)
+struct SeasonStep { checked: u64 = 0, plan: Option<SeasonPreview> = .None, problem: str = "" }
+
+fn resolve_season(mut c: daemon.http.Connection, ctx: daemon.Ctx, request: daemon.http.Request) -> bool needs { daemon.http.Serving } fails { daemon.http.Gone } {
+    let who = request.viewer ?? return c.failure(ctx,request,daemon.devices.inaccessible())?
+    let ask = match (try body<SeasonAsk>(request)) { .Ok(a) => a, .Err(e) => return c.failure(ctx,request,e)? }
+    c.begin(ctx,NDJSON,request)?
+    let feed = std.sync.Shared.new<daemon.Feed<u64>>(daemon.Feed.new<u64>())
+    let answer: Result<SeasonStep,daemon.http.Gone> = try c.steps<u64,SeasonStep>(ctx,feed,{ =>
+        match (try daemon.titles.preview_steps(ctx,who,ask.title,ask.season,{ n => daemon.tell(feed,n) })) {
+            .Ok(batch) => match (try offer_season(ctx,who,batch)) {
+                .Ok(plan) => SeasonStep { plan: .Some(plan) },
+                .Err(e) => SeasonStep { problem: if e.code == .JobConflict { e.message.clone() } else { "Couldn’t prepare this season. Try again." } },
+            },
+            .Err(e) => SeasonStep { problem: if e.code == .MetadataTimeout { "The search timed out" } else { "Couldn’t find episodes. Try searching again." } },
+        }
+    },{ checked => line(SeasonStep { checked }) })
+    std.sync.Shared.release_with(move feed,{ move f => f.close() })
+    c.chunk(ctx,line(answer?))?
+    c.end(ctx)?
+}
+
+fn season_request(ctx: daemon.Ctx, request: daemon.http.Request, route: str) -> str needs { daemon.http.Serving } fails { core.Error } {
+    let who = request.viewer ?? fail daemon.devices.inaccessible()
+    let ask = body<SeasonAsk>(request)?
+    if route == "season/retry" {
+        ctx.devices.retry_season(who,ask.title,ask.season)?
+        return "{}"
+    }
+    if route == "season/cancel" {
+        ctx.devices.cancel_batch(who,ask.title,ask.season)?
+        return "{}"
+    }
+    if route == "season/confirm" {
+        let found = ctx.web.previews.with { mut k => k.get(ask.token) }
+        let batch = found ?? fail usage("Preview expired. Please review the season again.")
+        if batch.session != who.session || batch.card.id != ask.title || batch.season != ask.season || batch.created+600 < daemon.log.now() {
+            fail usage("Preview expired. Please review the season again.")
+        }
+        let details = daemon.titles.Catalog.title(ask.title)?.as_of(daemon.log.now())
+        if daemon.titles.aired_in(details,ask.season)? != batch.aired { fail usage("Episodes changed. Please review the season again.") }
+        ctx.devices.confirm_batch(ctx,who,batch)?
+        return "{}"
+    }
+    let batch = daemon.titles.preview(ctx,who,ask.title,ask.season)?
+    core.json.encode(offer_season(ctx,who,batch)?)
+}
+
+fn offer_season(ctx: daemon.Ctx, who: daemon.devices.SignedIn, batch: daemon.titles.Batch) -> SeasonPreview needs { daemon.http.Serving } fails { core.Error } {
+    let remaining = if batch.pending.is_empty() { 0 } else { ctx.devices.season_room(who)? }
+    let token = auth.random()?
+    let sources: Vec<str> = []
+    let jobs: Vec<str> = []
+    let mappings: Vec<Mapping> = []
+    for choice in batch.pending {
+        if jobs.contains(choice.job) { continue }
+        jobs.push(choice.job.clone())
+        sources.push(choice.release.clone())
+        let episodes = [c.episode.episode for c in batch.pending if c.job == choice.job]
+        mappings.push(Mapping { name: choice.release.clone(), episodes, quality: core.Quality.parse(choice.release) })
+    }
+    ctx.web.previews.with { mut k => k.put(token,batch) }
+    SeasonPreview { token, total: batch.aired.len(), saved: batch.saved, queued: batch.queued,
+        count: batch.pending.len(), bytes: batch.bytes, sources, mappings, remaining, gaps: [e.text() for e in batch.gaps] }
+}

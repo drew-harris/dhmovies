@@ -53,6 +53,28 @@ pub fn episode(files: Vec<core.TorrentFile>, torrent: str, episode: core.Episode
     around(files, largest(files, [i for i in features(files) if core.episode_in(files[i].path, torrent) == Option.Some(episode)])?)
 }
 
+/// Playback can choose the largest candidate and play a combined episode.
+/// A permanent Jellyfin path needs a unique, single-episode video.
+pub fn import_episode(files: Vec<core.TorrentFile>, torrent: str, e: core.Episode) -> Option<Playable> {
+    let matches = [i for i in features(files) if core.episode_in(files[i].path,torrent) == .Some(e)]
+    if matches.len() != 1 { return .None }
+    let f = files[matches[0]]
+    for component in core.text.split(f.path,"/") {
+        let part = core.text.ascii_lower(component)
+        if part == "extras" || part == "samples" { return .None }
+        let reading = core.title.Reading.of(part)
+        if reading.episode is .Some(range) && (range.0 != range.1 || range.0 != e.episode) { return .None }
+        if reading.season is .Some(range) && (e.season < range.0 || e.season > range.1) { return .None }
+    }
+    if core.title.Reading.of(torrent).episode is .Some(range) && (range.0 != range.1 || range.0 != e.episode) { return .None }
+    if (try library.extension(f.path,false)) is .Err(_) { return .None }
+    let selected = around(files,f.index)?
+    selected.subtitles = [n for n in selected.subtitles if
+        core.episode_in(files[n.to_u64()].path,torrent) == .Some(e) &&
+        (try library.extension(files[n.to_u64()].path,true)) is .Ok(_)]
+    .Some(selected)
+}
+
 /// The file of `episode` in a pack whose files count episodes from the series' first on, where `number` is the
 /// episode's: `[Group] Title - 29.mkv` for the fifth episode of a second season that follows a first of 24. A file
 /// counts so when its own name gives that number and no season, and the nearest folder that names a season, or else

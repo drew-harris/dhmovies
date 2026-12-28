@@ -71,6 +71,7 @@ linear enum Stopper {
 
 pub linear struct Owner {
     admitting: bool = false
+    next_claim_check: u64 = 0
     hub: std.sync.Shared<Hub>
     store: Store
     shelf: Shelf
@@ -148,6 +149,10 @@ fn Owner.with(move hub: std.sync.Shared<Hub>, db: Connections, move reach: Reach
     }
     // Nothing is in the engine yet, so what a removal cut short by a crash left goes now.
     o.finish_deletions()
+    // Reconcile persisted selections before the first engine admission.
+    o.admitting = true
+    match (try o.sync_claims()) { .Ok(_) => {}, .Err(e) => { o.close(); fail e } }
+    o.admitting = false
     o.schedule()
     move o
 }
@@ -765,7 +770,10 @@ fn Owner.get_existing(mut o: Owner, id: core.TorrentId, source: Source, asked: c
     }
     let new_cap = cap != o.jobs[i].record.cap
     let reopen = too_large || recheck || previous.is_some() && o.jobs[i].record.intent is .Done { .. }
-    if previous.is_some() { o.store.set_selection(id, selection)? }
+    if previous.is_some() {
+        o.store.set_selection(id, selection)?
+        o.jobs[i].synced_files = []
+    }
     if new_cap { o.store.set_cap(id, cap)? }
     // The resume data still claims the lost files' pieces, so without dropping it the engine would skip them.
     if recheck { o.store.record_check(id, .None, 0, .None, Vec.filled(m.files.len(), 0))? }
@@ -809,7 +817,9 @@ fn Owner.play(mut o: Owner, p: PlayCommand) -> (core.Job, Metainfo) needs { host
         .None => .Absent,
         .Some(i) => match o.jobs[i].record.intent { .Paused => .Paused, .Failed { error } => .Failed(error.clone()), .Running | .Done { .. } => .Kept },
     }
-    if daemon.devices.regular(p.viewer) && before is .Paused | .Failed(_) {
+    let released = before is .Paused && at is .Some(i) && o.jobs[i].record.home is .Plays(play) && !play.by_hand &&
+        !rows(o.store.path,o.store.conn,"SELECT 1 FROM download_queue WHERE job=?1 AND NOT EXISTS (SELECT 1 FROM request_files WHERE job=?1)",[hex(id)])?.is_empty()
+    if daemon.devices.regular(p.viewer) && before is .Paused | .Failed(_) && !released {
         fail core.Error.new(.LocalOnly, "An administrator must resume this download.")
     }
     let known: Option<Metainfo> = match at { .Some(i) => o.jobs[i].metainfo.clone(), .None => .None }
@@ -820,10 +830,10 @@ fn Owner.play(mut o: Owner, p: PlayCommand) -> (core.Job, Metainfo) needs { host
     for f in p.files { if f.to_u64() >= count { fail see_files(name, "$name has $count files, so it has no file $f") } }
     if p.files.is_empty() { fail see_files(name, "play needs at least one file") }
     let files = [served(id,m,f) for f in p.files]
-    if p.viewer is .Some(who) { o.store.admit_user(who,id,files,o.config.limits,p.finish is .Library | .Both)? }
+    if p.viewer is .Some(who) { o.store.admit_user(who,id,files,o.config.limits,p.finish is .Library | .Both,p.episodes)? }
     let patterns: Vec<str> = []
     let wanted: Vec<bool> = Vec.filled(count, false)
-    if at is .Some(i) {
+    if !released && at is .Some(i) {
         match o.jobs[i].record.selection {
             .All => wanted = Vec.filled(count, true),
             .Patterns(chosen) => { patterns = chosen.clone(); wanted = o.jobs[i].wanted() ?? Vec.filled(count, false) },
@@ -852,7 +862,7 @@ fn Owner.play(mut o: Owner, p: PlayCommand) -> (core.Job, Metainfo) needs { host
     if p.viewer is .Some(who) {
         // A shared job's first title can describe a different file.
         let card: Option<core.TitleCard> = match p.title { .Some(t) => t.card.clone(), .None => .None }
-        o.store.enqueue(who,id,files,card,p.finish)?
+        o.store.enqueue(who,id,files,card,p.finish,p.episodes)?
     }
     o.pressed_play(id, p.finish)?
     match p.title {
@@ -868,6 +878,10 @@ fn Owner.play(mut o: Owner, p: PlayCommand) -> (core.Job, Metainfo) needs { host
     if o.jobs[o.index(id)].record.intent is .Paused | .Failed { .. } { let _ = o.resume(.Some([id]))? }
     if p.title is .Some(t) { o.holds.test(id, t.hold, before) }
     if p.finish is .Stream | .Both {
+        if p.finish == .Stream && p.viewer.is_some() {
+            let i = o.index(id)
+            o.jobs[i].claim_after = std.sys.Clock.now() + 5 * SECOND
+        }
         let _ = o.streamed.insert(id)
         if o.jobs[o.index(id)].observed.in_engine() { o.order(.Stream(id)) }
     }

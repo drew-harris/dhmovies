@@ -188,6 +188,8 @@ pub enum Source {
 /// the room on disk before it ranks.
 @derive(Eq, Show)
 pub struct Profile {
+    /// Prefer packs when resolving episodes for a permanent TV download.
+    pub prefer_packs: bool = false
     /// None until the engine finishes detecting the machine, about a second after it starts.
     pub detected: Option<Machine> = .None
     pub preferences: Preferences = Preferences {}

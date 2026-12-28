@@ -192,6 +192,9 @@ test "an episode is the file in the pack that holds it" {
         ("Show.S01E04E05.mkv", 2_500_000_000), ("Extras/Making Of.mkv", 500_000_000),
     ])
     let pack = "Show.S01.1080p.WEB-DL.x265"
+    assert told(import_episode(season,pack,core.Episode { season: 1, episode: 2 })) == "1:3"
+    assert told(import_episode(season,pack,core.Episode { season: 1, episode: 4 })) == "-"
+    assert told(import_episode(season,pack,core.Episode { season: 1, episode: 5 })) == "-"
     assert told(episode(season, pack, core.Episode { season: 1, episode: 1 })) == "0:2,4"
     assert told(episode(season, pack, core.Episode { season: 1, episode: 2 })) == "1:3"
     // Only a sample holds it.

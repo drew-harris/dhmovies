@@ -129,8 +129,11 @@ def integration(image):
     services = json.loads(compose("config", "--format", "json", capture=True))["services"]
     with tempfile.TemporaryDirectory(dir=DATA) as folder:
         subtitles.install(Path(folder))
+        tv = Path(folder) / "tv"
+        tv.mkdir()
         server = run("docker", "run", "-d", "--rm", "-p", "127.0.0.1::8096",
                      "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{folder}/plugins:/config/plugins",
+                     "-v", f"{tv}:/tv",
                      "--tmpfs", "/config", "--tmpfs", "/cache", "--tmpfs", "/media:mode=1777",
                      services["jellyfin"]["image"], capture=True)
         try:
@@ -152,7 +155,13 @@ def integration(image):
             run("docker", "exec", server, "/usr/lib/jellyfin-ffmpeg/ffmpeg", "-loglevel", "error",
                 "-f", "lavfi", "-i", "testsrc=size=160x90:duration=2:rate=10",
                 "-pix_fmt", "yuv420p", "-c:v", "libx264", directory + "/Probe (2025).mp4")
+            season = "/tv/Fixture Harbor (2025)/Season 01"
+            run("docker", "exec", server, "mkdir", "-p", season)
+            for episode in (1, 2):
+                run("docker", "exec", server, "cp", directory + "/Probe (2025).mp4",
+                    f"{season}/Fixture Harbor (2025) - S01E{episode:02d}.mp4")
             run("docker", "run", "--rm", "--network", "container:" + server,
+                "-v", f"{tv}:/tv",
                 "-v", f"{folder}:/test:ro", "-e", "DREWH_TEST_SECRETS=/test",
                  *TEST_OPTIONS, image, "blood", "test", "pkg/jellyfin", "--timeout", "90")
             key = (Path(folder) / "secrets/jellyfin-key").read_text().strip()
@@ -174,6 +183,13 @@ def test_command(args):
     # Keep the large suites separate to bound peak compiler memory.
     commands = ["pkg/check.sh"]
     for group in TEST_GROUPS:
+        # The complete daemon test binary can exhaust a 6 GiB Docker VM.
+        # Split by source file so each test still runs exactly once.
+        if group == ["daemon"]:
+            files = sorted(Path("pkg/daemon").rglob("*_tests.blood"))
+            for start in range(0, len(files), 18):
+                commands.append("blood test " + " ".join(map(str, files[start:start + 18])))
+            continue
         commands.append("blood test " + " ".join("pkg/" + name for name in group))
     return ["sh", "-ec", "\n".join(commands)]
 

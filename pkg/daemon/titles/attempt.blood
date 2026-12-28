@@ -197,6 +197,7 @@ fn Walk.through(mut w: Walk, ctx: daemon.Ctx, ask: PlayTitle, report: |core.Atte
     if ask.replace is .Some(id) && !daemon.devices.regular(ask.viewer) { ctx.titles.fail_release(.Torrent(id), .Stalled) }
     let owner = daemon.devices.shelf_owner(ask.viewer)
     let title = ctx.titles.resolve_for(owner, ask.video, daemon.log.now())?
+    if title.video.episode.is_some() && (ask.library || ask.both) { fail core.Error.new(.Usage,"Choose Add to Jellyfin on the season.") }
     report(.Resolved { video: title.video.clone(), title: title.details.card.clone(), episode: title.episode.clone() })
     let jobs = ctx.devices.visible(ask.viewer, ctx.jobs([])?)?
     let waiting_for = ctx.waiting_for()?

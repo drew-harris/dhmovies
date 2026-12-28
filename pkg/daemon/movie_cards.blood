@@ -11,7 +11,7 @@ fn read_card(json: Option<str>) -> Option<core.TitleCard> {
 pub fn Devices.match_movie(d: Devices, who: SignedIn, job: str, file: u32, title: Option<core.TitleId>)
     needs { std.sys.Fs, daemon.titles.Catalog } fails { core.Error } {
     let index = file.to_i64()
-    if d.rows("SELECT 1 FROM media_requests WHERE user_id=?1 AND job=?2 AND video=?3",
+    if d.rows("SELECT 1 FROM media_requests WHERE user_id=?1 AND job=?2 AND video=?3 AND season IS NULL",
         [val(who.user.id),val(job),.Int(index)])?.rows.is_empty() { fail inaccessible() }
     let snapshot: bsqlite.OwnedVal = .Null
     if title is .Some(id) {

@@ -92,6 +92,11 @@ pub struct Play {
 pub struct Linked { pub link: core.TitleLink, pub played: bool }
 
 pub struct JobEntry {
+    /// Last reconciled managed file indices. Avoid recompiling glob patterns
+    /// for large packs on every ownership check.
+    pub synced_files: Vec<u32> = []
+    /// Web playback records its claim after the owner returns the selected video.
+    pub claim_after: u64 = 0
     pub record: JobRecord
     pub metainfo: Option<Metainfo>
     pub observed: Observed

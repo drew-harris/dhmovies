@@ -1,5 +1,12 @@
 namespace library
 
+test "TV folders preserve series identity and identify the episode" {
+    let card = core.TitleCard { id: core.TitleId.parse("tt9999901")?, kind: .Series, name: "Harbor / Lights", year: .Some(2019), rating: .None }
+    let folder = series_folder(card)?
+    assert folder == "Harbor Lights (2019) [imdbid-tt9999901]"
+    assert episode_path(folder,core.Episode { season: 1, episode: 2 }) == "$folder/Season 01/Harbor Lights (2019) - S01E02"
+}
+
 test "movie names stay inside one directory and refuse executable extensions" {
     assert clean(stem("../../Orchard.Test (2025).mp4")) == "Orchard Test (2025)"
     assert clean("../../..").is_empty()

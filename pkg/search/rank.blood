@@ -202,7 +202,12 @@ fn per_episode(size: Option<u64>, episodes: u64, wanted: core.Wanted) -> Option<
 }
 
 /// How much more than the film or episode a release holds: none, a season, several, or all.
-fn breadth(span: Option<core.Span>) -> u64 {
+fn breadth(span: Option<core.Span>, packs: bool) -> u64 {
+    if packs {
+        return match span {
+            .Some(.Season(_)) => 0, .Some(.Seasons { .. }) => 1, .Some(.Complete) => 2, _ => 3,
+        }
+    }
     match span {
         .None => 0,
         .Some(s) => match s { .Film | .Episode(_) => 0, .Season(_) => 1, .Seasons { .. } => 2, .Complete => 3 },
@@ -260,7 +265,7 @@ fn play_key(mut key: Vec<u64>, c: Candidate, t: TitleFit, profile: core.Profile,
     // Ahead of the screen's resolution: a remux that fits the screen still does not stream.
     key.push(bit(off_band))
     key.push(t.other_words)
-    key.push(breadth(c.release.span))
+    key.push(breadth(c.release.span, profile.prefer_packs))
     key.push(decoding(profile.player, codec_of(c, video)))
     key.push(bit(old_container(video)))
     key.push(closeness(profile, resolution))

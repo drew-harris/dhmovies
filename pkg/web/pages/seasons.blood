@@ -1,0 +1,74 @@
+namespace web
+
+fn season_body(title: str, season: u32, token: str) -> str needs { Page } {
+    let w = web.wire.Writer.new()
+    w.text("title",title)
+    w.count("season",season)
+    w.text("token",token)
+    w.done()
+}
+
+fn season_button(a: App, id: str, shown: core.Season) -> web.dom.Node needs { Page } {
+    let aired = [info.episode for info in shown.episodes if info.has_aired]
+    if shown.number == 0 || aired.is_empty() { return none() }
+    let saved = 0u64
+    let active = 0u64
+    for r in a.library.rows {
+        if r.title != id || r.intent == "stream" || r.id.is_empty() { continue }
+        if r.episode is .Some(e) && aired.contains(e) {
+            active += 1
+            if r.stage == "available" { saved += 1 }
+        }
+    }
+    let label = if saved == aired.len() { "✓ In Jellyfin" } else if active == aired.len() { "View progress" } else { "Add to Jellyfin" }
+    press(button_class(.Secondary,.Medium),.Library(.Season { title: id.clone(), season: shown.number }),
+        [set("aria-haspopup","dialog"),disabled(a.library.busy)], [if active < aired.len() { svg(web.icon.PLUS_16,"size-4") } else { none() },txt(label)])
+}
+
+fn season_groups(a: App, filter: str) -> Vec<web.dom.Node> needs { Page } {
+    let groups: Vec<(str,u32)> = []
+    for r in a.library.rows {
+        if r.intent == "stream" { continue }
+        let e = r.episode ?? continue
+        let key = (r.title.clone(),e.season)
+        if !groups.contains(key) { groups.push(key) }
+    }
+    web.sort(mut groups,{ x,y => if x.0 == y.0 { x.1 < y.1 } else { x.0 < y.0 } })
+    let out: Vec<web.dom.Node> = []
+    for (id,number) in groups {
+        let rows = [r.clone() for r in a.library.rows if r.intent != "stream" && r.title == id && r.episode is .Some(e) && e.season == number]
+        if !filter.is_empty() && !rows.any({ r => library_group(r,movie_job(a,r)) == filter }) { continue }
+        web.sort(mut rows,{ x,y => episode_number(x) < episode_number(y) })
+        let title = match rows[0].card { .Some(c) => c.name.clone(), .None => id.clone() }
+        let ready = rows.count { r => r.stage == "available" }
+        let total = 0u64
+        let loaded = 0u64
+        let entries: Vec<web.dom.Node> = []
+        for r in rows {
+            total += r.size
+            loaded += r.verified
+            if !filter.is_empty() && library_group(r,movie_job(a,r)) != filter { continue }
+            if r.id.is_empty() {
+                entries.push(say("li","py-4 text-sm text-error","${r.name} · ${r.error}").keyed(library_key(r)))
+            } else { entries.push(movie_row(a,r,[],false)) }
+        }
+        let progress = if total > 0 { " · ${web.format.bytes(loaded.to_f64())} / ${web.format.bytes(total.to_f64())}" } else { "" }
+        out.push(box("details","border-b border-rule py-4",[
+            box("summary","cursor-pointer font-medium text-ink",[
+                txt("$title · Season $number"),
+                say("span","block pt-1 text-sm text-soft","$ready of ${rows.len()} ready$progress"),
+            ]),
+            div("flex flex-wrap gap-2 pt-4",[
+                link(web.route.title(id,.Some(number),.None),button_class(.Secondary,.Medium),[],[txt("View season")]),
+                if ready < rows.len() { press(button_class(.Quiet,.Medium),.Library(.StopSeason { title: id.clone(), season: number }),
+                    [disabled(a.library.busy)],[txt("Cancel pending episodes")]) } else { none() },
+            ]),
+            box("ul","divide-y divide-white/8",entries),
+        ]).keyed("$id:$number"))
+    }
+    out
+}
+
+fn episode_number(r: web.api.MediaRequest) -> u32 {
+    match r.episode { .Some(e) => e.episode, .None => 0 }
+}

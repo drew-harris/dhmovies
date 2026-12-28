@@ -73,12 +73,20 @@ fn Devices.publish(d: Devices, m: Managed, r: MediaRequest, part: Part, target: 
     fail blocked("Library file identity changed.")
 }
 
-fn Devices.import_movie(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest, rescan: bool) needs { Importing } fails { core.Error } {
-    let files = parts(ctx,m.remote,r)?
-    if files.is_empty() {
-        if r.stage != "downloading" { d.progress(m.remote,r,"downloading")? }
-        return
+fn Devices.destination(d: Devices, m: Managed, r: MediaRequest, files: Vec<Part>) -> str needs { std.sys.Fs, daemon.titles.Catalog } fails { core.Error } {
+    if r.episode is .Some(e) {
+        let card = r.card ?? fail blocked("Missing series metadata.")
+        if card.id.text() != r.title || e.season == 0 || e.episode == 0 { fail blocked("Invalid episode metadata.") }
+        let folder = library.series_folder(card)?
+        d.execute("INSERT OR IGNORE INTO tv_folders VALUES (?1,?2,?3)",[val(m.remote),val(r.title),val(folder)])?
+        let kept = d.rows("SELECT folder FROM tv_folders WHERE user_id=?1 AND title=?2",[val(m.remote),val(r.title)])?
+        for row in kept.rows {
+            let path = library.episode_path(row.vals[0].as_str() ?? fail inaccessible(),e)
+            return "/${m.id}/tv/$path"
+        }
+        fail inaccessible()
     }
+    if r.card is .Some(card) && card.kind == .Series { fail blocked("Choose a season to import this show.") }
     let name = movie_name(r)?
     let saved = d.rows("SELECT target FROM media_links WHERE user_id=?1 AND job=?2 AND video=?3 AND file_index=?3",[val(m.remote),val(r.id),.Int(r.file.to_i64())])?
     if !saved.rows.is_empty() {
@@ -92,6 +100,16 @@ fn Devices.import_movie(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest
             }
         }
     }
+    "/${m.id}/movies/$name/$name"
+}
+
+fn Devices.import_media(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest, rescan: bool, mut refresh: bool) needs { Importing } fails { core.Error } {
+    let files = parts(ctx,m.remote,r)?
+    if files.is_empty() {
+        if r.stage != "downloading" { d.progress(m.remote,r,"downloading")? }
+        return
+    }
+    let relative = d.destination(m,r,files)?
     let c = ctx.accounts.client()?
     defer c.close()
     let scanning = r.stage == "scanning"
@@ -104,7 +122,6 @@ fn Devices.import_movie(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest
         }
         d.progress(m.remote,r,"organizing")?
     }
-    let relative = "/${m.id}/movies/$name/$name"
     let path = ""
     // Publish subtitles first so the scanner sees them with the movie.
     for video in [false,true] {
@@ -118,10 +135,11 @@ fn Devices.import_movie(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest
     if !scanning || rescan {
         d.progress(m.remote,r,"hardlinked")?
         c.media_added(path)?
-        c.refresh()?
+        refresh = true
         d.progress(m.remote,r,"scanning")?
     }
-    if c.movie(m.remote,m.movies,path)? is .Some(item) {
+    let root = if r.episode.is_some() { m.tv.clone() } else { m.movies.clone() }
+    if c.media_item(m.remote,root,path,r.episode,r.title)? is .Some(item) {
         d.execute("INSERT OR REPLACE INTO media_items(target,item) SELECT target,?4 FROM media_links WHERE user_id=?1 AND job=?2 AND video=?3 AND file_index=video",
             [val(m.remote),val(r.id),.Int(r.file.to_i64()),val(item)])?
         d.progress(m.remote,r,"available","",item)?
@@ -136,6 +154,7 @@ fn Devices.cycle(d: Devices, ctx: daemon.Ctx, tick: u64, retain: i64) needs { Im
     if !d.rows("SELECT 1 FROM managed_jobs m JOIN plays p ON p.job=m.job WHERE m.abandoned=0 AND p.by_hand=0 AND m.job NOT IN (SELECT job FROM user_downloads) LIMIT 1",[])?.rows.is_empty() {
         ctx.reap()
     }
+    let refresh = false
     for m in d.directory()? {
         if m.stage == "deleting" && tick % 5 == 0 {
             let c = ctx.accounts.client()?
@@ -143,18 +162,25 @@ fn Devices.cycle(d: Devices, ctx: daemon.Ctx, tick: u64, retain: i64) needs { Im
             if (try d.delete_member(c,m,m.username)) is .Err(_) { daemon.log.say("Account deletion deferred; check Jellyfin and membership status") }
         }
         if !m.enabled || m.stage == "deleting" { continue }
+        if tick % 15 == 0 { let _ = try d.resume_batches(ctx,m) }
         for r in d.requests(m.remote)? {
             if r.intent == "stream" || (r.stage == "failed" && tick % 5 != 0) { continue }
             if r.stage == "available" {
                 if tick % 30 != 0 { continue }
                 if (try d.reconcile(ctx,m,r)) is .Ok(_) { continue }
             }
-            if (try d.import_movie(ctx,m,r,tick % 30 == 0)) is .Err(e) {
+            if r.episode.is_some() && r.stage == "scanning" && tick % 5 != 0 { continue }
+            if (try d.import_media(ctx,m,r,tick % 30 == 0,mut refresh)) is .Err(e) {
                 if r.stage != "failed" { daemon.log.say("Library import failed; retry scheduled") }
                 let message = if e.code == .JobConflict && !e.message.starts_with("Jellyfin account") { e.message.clone() } else { "Check Jellyfin and the source files. Retrying automatically." }
                 d.progress(m.remote,r,"failed",message)?
             }
         }
+    }
+    if refresh {
+        let c = ctx.accounts.client()?
+        defer c.close()
+        c.refresh()?
     }
 }
 

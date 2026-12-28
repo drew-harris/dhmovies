@@ -231,7 +231,7 @@ fn play_into(ctx: daemon.Ctx, ask: daemon.titles.PlayTitle, feed: std.sync.Share
 /// of the download and file that play.
 fn last_for(ctx: daemon.Ctx, outcome: daemon.titles.Outcome, viewer: Option<daemon.devices.SignedIn>, intent: str = "stream") -> Vec<u8> needs { std.sys.Clock, std.sys.Fs } {
     match outcome {
-        .Played(p) => match (try { scoped_play(ctx, viewer, playing_file(ctx, p.job, p.file)?, true, intent, .Some(p.card.clone()))? }) {
+        .Played(p) => match (try { scoped_play(ctx, viewer, playing_file(ctx, p.job, p.file)?, true, intent, .Some(p.card.clone()),p.video.episode)? }) {
             .Ok(play) => line(PlayingLine.Playing { video: p.video.clone(), release: p.release.clone(), play, resume_at: p.resume_at, hears: p.hears.clone() }),
             .Err(error) => line(core.AttemptEvent.Failed { error, tried: p.tried.clone() }),
         },

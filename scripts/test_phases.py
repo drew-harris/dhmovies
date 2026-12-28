@@ -32,6 +32,11 @@ class Stack:
         for title, name in [("tt9999902", "Orchard Test"), ("tt9999903", "Another Orchard")]:
             meta = {"id": title, "type": "movie", "name": name, "year": 2025}
             (catalog / "titles" / (title + ".json")).write_text(json.dumps({"meta": meta}))
+        if sys.argv[1] == "tv":
+            series = dict(id="tt9999901", type="series", name="Harbor Lights", year=2025,
+                          videos=[dict(season=1, episode=n, released=f"{year}-01-01T00:00:00.000Z")
+                                  for n, year in enumerate([2025, 2025, 2025, 2099], 1)])
+            (catalog / "titles/tt9999901.json").write_text(json.dumps({"meta": series}))
         (catalog / "pictures/tt9999902.poster").write_bytes(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ9sAAAAASUVORK5CYII="))
         self.jf.setup(data, "test")
@@ -867,10 +872,171 @@ def resources(stack, browser, bob):
     print("Passed: Chrome limits, permission, disk reserve, size, quota race, bandwidth configuration, conversion cap and queues")
 
 
+def season_layouts(stack, browser, cookie):
+    """Render the real UI with deterministic catalog sizes and preview responses."""
+    page = browser.new_page(base_url="http://" + stack.address)
+    key, value = cookie.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    title = stack.call("/api/title?id=tt9999901", cookie=cookie)
+    first = title["seasons"][0]["episodes"][0]
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.route("**/api/title?id=tt9999901", lambda route: route.fulfill(json=title))
+    problem = ""
+    page.route("**/api/season/resolve", lambda route: route.fulfill(
+        content_type="application/x-ndjson", body=json.dumps(dict(checked=0, problem=problem, plan=plan)) + "\n"))
+    for n, width, height in [(8, 1280, 800), (12, 420, 740), (24, 1280, 800),
+                             (50, 390, 650), (156, 320, 480)]:
+        title["seasons"][0]["episodes"] = [dict(first, episode=i) for i in range(1, n+1)]
+        source = dict(name="Harbor.Lights.S01.1080p.WEB-DL", quality={"hdr": False, "resolution": "1080p"},
+                      episodes=[i for i in range(1, n+1) if i != 7])
+        plan = dict(token="layout", total=n, saved=0, queued=0, count=n-1, bytes=12600000000,
+                    gaps=["S01E07"], mappings=[source])
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto("/title/tt9999901?season=1&tv=" + ("on" if n in (8, 156) else "off"))
+        button = page.get_by_role("button", name="Add to Jellyfin")
+        button.focus()
+        page.keyboard.press("Enter")
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("1080p · 1 source")
+        expect(dialog).not_to_contain_text("new episodes air")
+        if n > 24:
+            expect(dialog.get_by_text("Missing: 07")).to_be_visible()
+            expect(dialog.locator(".season-grid")).not_to_be_visible()
+            dialog.get_by_text("Episode details").click()
+            assert dialog.locator(".season-grid").evaluate("g => g.scrollHeight > g.clientHeight")
+            if n == 156:
+                dialog.locator(".season-grid").focus()
+                page.keyboard.press("ArrowDown")
+                assert dialog.locator(".season-grid").evaluate("g => g.scrollTop > 0")
+        tiles = dialog.locator(".season-tile")
+        expect(tiles).to_have_count(n)
+        assert tiles.evaluate_all("ts => ts.every(t => t.scrollWidth <= t.clientWidth && t.tabIndex < 0)")
+        if n <= 24:
+            assert tiles.evaluate_all("ts => new Set(ts.map(t => t.offsetTop)).size") == (n+7)//8
+        if n == 8:
+            page.keyboard.press("ArrowDown")
+            expect(dialog.locator("summary")).to_be_focused()
+            page.keyboard.press("Enter")
+        else:
+            dialog.get_by_text("Sources", exact=True).click()
+        expect(dialog.get_by_text(source["name"])).to_be_visible()
+        assert dialog.evaluate("""d => {
+            const r = d.getBoundingClientRect(), b = d.querySelector('.season-primary').getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && b.bottom <= innerHeight &&
+                   b.top >= 0 && d.scrollWidth <= d.clientWidth
+        }""")
+        page.keyboard.press("Escape")
+        expect(dialog).not_to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 680})
+    title["seasons"][0]["episodes"] = title["seasons"][0]["episodes"][:8]
+    page.route("**/api/requests", lambda route: route.fulfill(json=rows))
+    for stage, label in [("timeout", "The search timed out"), ("missing", "No matching sources found"),
+                         ("quota", "Not enough storage"), ("downloading", "downloaded"),
+                         ("scanning", "Waiting for Jellyfin"), ("failed", "Retry 2 episodes"),
+                         ("available", "Open in Jellyfin")]:
+        rows = []
+        problem = "The search timed out" if stage == "timeout" else ""
+        plan = dict(token="states", total=8, saved=0, queued=0, count=0, bytes=0, gaps=[], mappings=[])
+        if stage == "timeout":
+            plan = None
+        elif stage == "missing":
+            plan["gaps"] = [f"S01E{i:02}" for i in range(1,9)]
+        elif stage == "quota":
+            plan.update(remaining=8000000000, bytes=12600000000, count=8,
+                        mappings=[dict(source, episodes=list(range(1,9)))])
+        else:
+            for i in range(1,9):
+                state = stage if i in (5,8) else "available"
+                rows.append(dict(id="ab"*20, file=i, name=f"episode{i}.mp4", intent="library", size=10000,
+                                 verified=5000 if state == "downloading" else 10000, stage=state,
+                                 title="tt9999901", episode={"season":1, "episode":i}, error="", matched=False,
+                                 quality={"hdr":False}, release="Test", url="https://example.invalid/item"))
+        page.goto("/title/tt9999901?season=1&tv=off")
+        page.locator('[aria-haspopup="dialog"]').filter(has_text="Jellyfin").or_(
+            page.get_by_role("button", name="View progress")).first.click()
+        expect(dialog).to_contain_text(label)
+        if stage == "failed":
+            with page.expect_request("**/api/season/retry") as retry:
+                dialog.get_by_text(label).click()
+            assert retry.value.post_data_json["season"] == 1
+        else:
+            page.keyboard.press("Escape")
+    assert not errors, errors
+    page.close()
+    print("Passed: season layouts at 8/12/24/50/156 episodes, mobile, keyboard and remote")
+
+
+def tv_import(stack, browser):
+    password = secrets.token_urlsafe(12)
+    for name in ("alice", "bob"):
+        stack.manage("create", username=name, password=password)
+    alice, bob = (stack.login(name, password) for name in ("alice", "bob"))
+    season_layouts(stack, browser, alice)
+    page = browser.new_page(base_url="http://" + stack.address, viewport={"width": 390, "height": 844})
+    key, value = alice.split("=", 1)
+    page.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
+    page.goto("/title/tt9999901?season=1")
+    page.get_by_role("button", name="Add to Jellyfin").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("2 to add", timeout=30000)
+    expect(dialog).to_contain_text("1 missing")
+    expect(dialog).to_contain_text("1 upcoming")
+    expect(dialog).to_contain_text("3 of 4 aired")
+    dialog.get_by_text("Sources", exact=True).click()
+    expect(dialog.locator(".season-source")).to_contain_text("01–02")
+    expect(dialog).to_contain_text("1080p · 1 source")
+    assert not stack.call("/api/jobs")["jobs"]
+    dialog.get_by_role("button", name="Add to Jellyfin").click()
+    expect(dialog.get_by_text("View in Library")).to_be_visible(timeout=15000)
+    job, = stack.call("/api/jobs")["jobs"]
+    assert not stack.call("/api/requests", cookie=bob)
+    stack.restart()
+    stack.finish(job["id"])
+    page.goto("http://" + stack.address + "/library")
+    group = page.get_by_text("Harbor Lights · Season 1", exact=False)
+    expect(group).to_contain_text("2 of 3 ready", timeout=90000)
+    group.click()
+    assert page.evaluate("document.body.scrollWidth <= innerWidth")
+    rows = stack.call("/api/requests", cookie=alice)
+    one, two = sorted((r for r in rows if r["id"]), key=lambda r: r["episode"]["episode"])
+    token = stack.jf_login("alice", password)
+    query = "/Items?recursive=true&includeItemTypes=Episode"
+    assert not stack.jf.request(query, token=stack.jf_login("bob", password))["Items"]
+    assert len({i["SeriesId"] for i in stack.jf.request(query, token=token)["Items"]}) == 1
+    stack.playback(one["item"], token)
+    ask = {"title": "tt9999901", "season": 1}
+    again = stack.call("/api/season/preview", ask, alice)
+    assert again["saved"] == 2 and again["count"] == 0
+    played = stack.call("/api/title/play", {"video": "tt9999901:1:1", "intent": "stream"}, bob)
+    assert played["play"]["id"] == job["id"]
+    stream, = stack.call("/api/requests", cookie=bob)
+    assert stream["intent"] == "stream" and stream["file"] == one["file"]
+    plan = stack.call("/api/season/preview", ask, bob)
+    assert plan["count"] == 2 and plan["saved"] == 0
+    stack.call("/api/season/confirm", dict(ask, token=plan["token"]), bob)
+    eventually(lambda: sum(r["stage"] == "available" for r in stack.call("/api/requests", cookie=bob)) == 2,
+               "second user's private season", 90)
+    assert len(stack.call("/api/jobs")["jobs"]) == 1
+    bob_token = stack.jf_login("bob", password)
+    copies = stack.jf.request(query, token=bob_token)["Items"]
+    assert len(copies) == 2 and all(i["Id"] not in {one["item"], two["item"]} for i in copies)
+    stack.call("/api/requests/cancel", {"id": two["id"], "file": two["file"]}, alice)
+    eventually(lambda: [i["Id"] for i in stack.jf.request(query, token=token)["Items"]] == [one["item"]],
+               "Jellyfin removed only episode two")
+    stack.playback(one["item"], token)
+    assert len(stack.jf.request(query, token=bob_token)["Items"]) == 2
+    print("Passed: season preview, gap, one shared job, restart, private TV playback and sibling-safe removal")
+
+
 def exercise(compose, data):
     stack = Stack(compose, data)
     with sync_playwright() as automation:
         browser = automation.chromium.launch(channel="chrome", executable_path=os.getenv("CHROME_BIN"))
+        if sys.argv[1] == "tv":
+            tv_import(stack, browser)
+            browser.close()
+            return
         stream_recovery(stack, browser)
         passwords = accounts(stack, browser)
         phase = int(sys.argv[1])
@@ -900,6 +1066,6 @@ def exercise(compose, data):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in {"5", "6", "7", "8", "9", "10"}:
-        raise SystemExit("Choose a supported phase: make phase-test PHASE=5 through 10")
-    isolated(exercise, media=int(sys.argv[1]) >= 6)
+    if len(sys.argv) != 2 or sys.argv[1] not in {"5", "6", "7", "8", "9", "10", "tv"}:
+        raise SystemExit("Choose a supported phase: make browser-test PHASE=tv or 5 through 10")
+    isolated(exercise, media=sys.argv[1] != "5")

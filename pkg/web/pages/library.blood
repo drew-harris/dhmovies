@@ -5,6 +5,7 @@ namespace web
 pub enum LibraryAction { Retry, Replace, Remove }
 
 pub enum LibraryMsg {
+    Season { title: str, season: u32 }, Preview, SeasonTimeout, ConfirmSeason, RetrySeason, AddedSeason, StopSeason { title: str, season: u32 },
     Poll, Listed,
     Source(str), Matcher, Search, Found, Match(Option<str>),
     Open { target: web.route.Download, release: str, file: Option<u32> },
@@ -16,6 +17,12 @@ pub enum LibraryMsg {
 }
 
 pub struct LibraryPage {
+    season: u32 = 0
+    preview: Option<web.api.SeasonPreview> = .None
+    resolving: u32 = 0
+    checked: u64 = 0
+    deadline: Option<Timer> = .None
+    submitted: bool = false
     target: Option<web.route.Download> = .None
     release: str = ""
     file: Option<u32> = .None
@@ -57,6 +64,7 @@ fn App.library_follow(mut a: App) needs { Page } {
 }
 
 fn App.library_leave(mut a: App) needs { Page } {
+    a.clear(a.library.deadline)
     a.clear(a.library.poll)
     a.clear(a.library.notice_timer)
     a.library = LibraryPage {}
@@ -76,6 +84,16 @@ fn App.library_begin(mut a: App) needs { Page } {
 }
 
 fn App.library_close(mut a: App) needs { Page } {
+    if a.library.season > 0 {
+        a.clear(a.library.poll)
+        a.library.poll = .None
+        a.clear(a.library.deadline)
+        a.library.deadline = .None
+    }
+    a.stop(a.library.resolving)
+    a.library.resolving = 0
+    a.library.preview = .None
+    a.library.season = 0
     let dialog = web.js.find("#request")
     if dialog.exists() { let _ = dialog.call("close", []) }
     a.library.target = .None
@@ -106,8 +124,11 @@ fn App.library_request(mut a: App, watch: bool) needs { Page } {
     }
 }
 
-fn library_key(r: web.api.MediaRequest) -> str { "${r.id}/${r.file}" }
-fn replaceable(r: web.api.MediaRequest) -> bool { r.intent != "stream" && r.stage == "available" }
+fn library_key(r: web.api.MediaRequest) -> str {
+    if r.id.is_empty() && r.episode is .Some(e) { return "${r.title}/${e.text()}" }
+    "${r.id}/${r.file}"
+}
+fn replaceable(r: web.api.MediaRequest) -> bool { r.episode.is_none() && r.intent != "stream" && r.stage == "available" }
 
 fn confirmed(question: str) -> bool needs { Page } { web.js.GLOBAL.call("confirm", [web.js.text(question)]).truthy() }
 
@@ -167,6 +188,71 @@ fn App.library_match(mut a: App, title: Option<str>) needs { Page } {
 
 fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.api.Reply) needs { Page } {
     match m {
+        .Season { title, season } => {
+            a.stop(a.library.resolving)
+            a.clear(a.library.deadline)
+            a.clear(a.library.poll)
+            a.library.poll = a.every(3000.0,.Library(.Poll))
+            a.library_read()
+            a.library.checked = 0
+            a.library.submitted = false
+            a.library.season = season
+            a.library.target = .Some(.Video { id: title.clone(), source: .None })
+            a.library.preview = .None
+            a.library.problem = ""
+            a.library.notice = ""
+            a.library.deadline = a.after(180000.0,.Library(.SeasonTimeout))
+            a.library.resolving = a.net.send(mut a.slots,web.net.Ask {
+                path: "/api/season/resolve", body: season_body(title,season,""), want: .Lines, scope: a.scope,
+            },.Library(.Preview))
+        }
+        .SeasonTimeout => {
+            if a.library.resolving == 0 { return }
+            a.stop(a.library.resolving)
+            a.library.resolving = 0
+            a.library.deadline = .None
+            a.library.problem = "The search timed out"
+        }
+        .Preview => {
+            if a.library.resolving == 0 { return }
+            match (try reply.read<web.api.SeasonStep>()) {
+                .Ok(step) => {
+                    if step.checked > 0 { a.library.checked = step.checked; return }
+                    a.library.preview = step.plan.clone()
+                    a.library.problem = step.problem.clone()
+                }
+                .Err(e) => a.library.problem = e.message,
+            }
+            a.clear(a.library.deadline)
+            a.library.deadline = .None
+            a.library.resolving = 0
+        }
+        .ConfirmSeason | .RetrySeason => {
+            if a.library.busy { return }
+            if a.library.target is .Some(.Video { id, .. }) {
+                let retry = m is .RetrySeason
+                let token = match a.library.preview { .Some(plan) => plan.token.clone(), .None => "" }
+                let body = season_body(id,a.library.season,token)
+                a.library_begin()
+                let _ = a.net.send(mut a.slots,web.net.Ask {
+                    path: if retry { "/api/season/retry" } else { "/api/season/confirm" }, body, scope: a.scope,
+                },.Library(.AddedSeason))
+            }
+        }
+        .AddedSeason => {
+            a.library.busy = false
+            match reply {
+                .Answer { status: 200, .. } => a.library.submitted = true,
+                .Answer { status, body } => a.library.problem = web.api.error_of(status,body).message,
+                _ => a.library.problem = "Check your Library before retrying.",
+            }
+            a.library_read()
+        }
+        .StopSeason { title, season } => {
+            if a.library.busy || !confirmed("Cancel pending episodes for Season $season? Episodes ready in Jellyfin will stay.") { return }
+            a.library_begin()
+            let _ = a.ask_on("/api/season/cancel",season_body(title,season,""),.Library(.Changed { visit: a.scope }))
+        }
         .ClearNotice => { a.library.notice = ""; a.library.notice_timer = .None },
         .Open { target, release, file } => {
             a.library.target = .Some(target.clone())
@@ -274,6 +360,7 @@ fn library_button(r: web.api.MediaRequest, label: str, action: LibraryAction, bu
 }
 
 fn library_prompt(a: App, target: web.route.Download) -> web.dom.Node needs { Page } {
+    if a.library.season > 0 && target is .Video { id, .. } { return season_dialog(a,id) }
     let busy = a.library.busy
     let (poster, name, detail) = match target {
         .Reference(ref) => {
@@ -350,11 +437,13 @@ fn library_view(a: App) -> web.dom.Node needs { Page } {
                 el("span", "text-xs font-normal tabular-nums", [style("opacity", "0.72")], [txt("$count")]),
             ]))
     }
+    let tv = season_groups(a,filter)
+    if !tv.is_empty() { sections.push(box("section","flex flex-col gap-3 pt-4",tv).keyed("tv")) }
     for (key, heading) in [("downloading", "Downloading"), ("issues", "Needs attention"), ("ready", "Ready to watch")] {
         if !filter.is_empty() && filter != key { continue }
         let rows: Vec<web.dom.Node> = []
         for i in 0..groups.len() {
-            if groups[i] == key { rows.push(movie_row(a, p.rows[i], ready, false)) }
+            if groups[i] == key && p.rows[i].episode.is_none() { rows.push(movie_row(a, p.rows[i], ready, false)) }
         }
         if !rows.is_empty() {
             sections.push(box("section", "pt-4", [
@@ -369,17 +458,17 @@ fn library_view(a: App) -> web.dom.Node needs { Page } {
     }
     if sections.is_empty() && p.loaded {
         sections.push(say("p", "py-4 text-soft", match filter {
-            "issues" => "Nothing needs attention.", "ready" => "No movies are ready in Jellyfin yet.",
-            "downloading" => "No movies are downloading.", _ => "Choose Add to Library on a movie to keep it here.",
+            "issues" => "Nothing needs attention.", "ready" => "Nothing is ready in Jellyfin yet.",
+            "downloading" => "Nothing is downloading.", _ => "Add a movie or a TV season to keep it here.",
         }))
     }
     collection_page(a, .Library, [
         say("h1", "text-2xl font-semibold text-ink", "My Library"),
         div("flex flex-wrap items-center gap-2 text-sm", [
-            say("p", "text-soft", "Movies you add here appear automatically in Jellyfin."),
+            say("p", "text-soft", "Movies and TV episodes appear automatically in Jellyfin."),
             link("/tv", "text-action", [], [txt("Set up your TV →")]),
         ]),
-        el("p", "text-sm text-pencil", [set("id", "usage")], [txt(if p.loaded { "${web.format.count(total, "movie")} · ${web.format.bytes(size.to_f64())}" } else { "Loading…" })]),
+        el("p", "text-sm text-pencil", [set("id", "usage")], [txt(if p.loaded { "${web.format.count(total, if tv.is_empty() { "movie" } else { "item" })} · ${web.format.bytes(size.to_f64())}" } else { "Loading…" })]),
         if p.target.is_some() { none() } else { library_status(p) },
         div("flex flex-wrap gap-1 border-b border-rule py-2", filters),
         el("div", "", [set("id", "library")], sections),

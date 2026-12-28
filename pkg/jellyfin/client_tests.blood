@@ -92,6 +92,30 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         assert c.movie(a.id,library,file)?.is_none()
         assert c.remove_movie(movie,file)?
         let _ = c.views(bob)?
+        c.create_library("Private TV","/tv","tvshows")?
+        defer { let _ = try c.remove_library("Private TV") }
+        let tv = c.libraries()?.find({ l => l.name == "Private TV" }) ?? fail malformed()
+        c.restrict_libraries(a.id,[library.clone(),tv.id.clone()])?
+        assert c.views(alice)?.any({ v => v.name == "Private TV" })
+        assert !c.views(bob)?.any({ v => v.name == "Private TV" })
+        let base = "/tv/Fixture Harbor (2025)/Season 01/Fixture Harbor (2025) - S01E0"
+        let one = core.Episode { season: 1, episode: 1 }
+        let two = core.Episode { season: 1, episode: 2 }
+        c.refresh()?
+        let end = std.sys.Clock.now()+45_000_000_000
+        while c.media_item(a.id,tv.id,"${base}1.mp4",.Some(one),"")?.is_none() ||
+              c.media_item(a.id,tv.id,"${base}2.mp4",.Some(two),"")?.is_none() {
+            assert std.sys.Clock.now() < end
+            std.sys.Clock.sleep(std.time.millis(500))
+        }
+        assert (try c.media_item(a.id,tv.id,"${base}1.mp4",.Some(two),"")) is .Err(_)
+        std.sys.Fs.remove("${base}1.mp4")?
+        c.refresh()?
+        while c.media_item(a.id,tv.id,"${base}1.mp4",.Some(one),"")?.is_some() {
+            assert std.sys.Clock.now() < end
+            std.sys.Clock.sleep(std.time.millis(500))
+        }
+        assert c.media_item(a.id,tv.id,"${base}2.mp4",.Some(two),"")?.is_some()
         let changed = random_hex()?
         c.change_password(alice, pass, changed)?
         let again = c.login("alice", changed)?

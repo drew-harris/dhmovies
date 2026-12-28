@@ -654,6 +654,10 @@ fn Owner.check_claims(o: Owner, id: core.TorrentId, m: Metainfo, dir: str, wante
 
 fn Owner.tick(mut o: Owner) needs { host.FolderCalls, Owning } {
     let now = std.sys.Clock.now()
+    if now >= o.next_claim_check {
+        o.next_claim_check = now + SECOND
+        if (try o.sync_claims()) is .Err(_) { daemon.log.say("File selection reconciliation deferred") }
+    }
     o.reached_folders(now)
     o.expire_metadata(now)
     o.finish_pauses()

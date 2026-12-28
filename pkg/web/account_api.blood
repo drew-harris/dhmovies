@@ -61,6 +61,7 @@ pub struct Resources {
 }
 
 pub struct MediaRequest {
+    pub episode: Option<core.Episode> = .None
     pub id: str
     pub file: u32
     pub name: str
@@ -76,3 +77,11 @@ pub struct MediaRequest {
     pub release: str
     pub quality: core.Quality
 }
+
+pub struct SeasonPreview {
+    pub token: str, pub total: u64, pub saved: u64, pub queued: u64, pub count: u64,
+    pub bytes: u64, pub mappings: Vec<SeasonSource>, pub gaps: Vec<str>, pub remaining: Option<u64>
+}
+
+pub struct SeasonSource { pub name: str, pub episodes: Vec<u32>, pub quality: core.Quality }
+pub struct SeasonStep { pub checked: u64, pub plan: Option<SeasonPreview>, pub problem: str }

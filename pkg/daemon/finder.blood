@@ -24,7 +24,7 @@ pub shareable service Finder {
 
 layer Ranking(ranks: Ranks, heard: std.sync.Shared<Feed<search.Progress>>): search.Watch {
     fn listens() -> bool { heard.with { h => h.is_open() } }
-    fn rank_for(_asked: core.Profile) -> core.Profile { ranks.profile() }
+    fn rank_for(asked: core.Profile) -> core.Profile { core.Profile { prefer_packs: asked.prefer_packs, ..ranks.profile() } }
     fn progress(p: search.Progress) { heard.with { h => h.push(p.clone()) } }
 }
 

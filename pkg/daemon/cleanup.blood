@@ -38,7 +38,10 @@ fn Devices.cleanup(d: Devices, a: Accounts) needs { Importing } fails { core.Err
     let refresh = !removed.any({ link => link.video })
     let done: Vec<str> = []
     for link in removed {
-        if link.video {
+        if link.target.contains("/tv/") {
+            let _ = try library.prune_tv(link.target)
+            refresh = true
+        } else if link.video {
             match (try link.remove_movie(a,c)) {
                 .Ok(deleted) => if !deleted { refresh = true },
                 .Err(e) => {
@@ -81,8 +84,9 @@ fn Devices.reconcile(d: Devices, ctx: daemon.Ctx, m: Managed, r: MediaRequest) n
     if movie.is_empty() { fail inaccessible() }
     let c = ctx.accounts.client()?
     defer c.close()
-    if c.movie(m.remote,m.movies,movie)? != .Some(r.item.clone()) {
-        if !c.libraries()?.any({ lib => lib.id == m.movies }) { d.setup(ctx.accounts,c,m,"")? }
+    let root = if r.episode.is_some() { m.tv.clone() } else { m.movies.clone() }
+    if c.media_item(m.remote,root,movie,r.episode,r.title)? != .Some(r.item.clone()) {
+        if !c.libraries()?.any({ lib => lib.id == root }) { d.setup(ctx.accounts,c,m,"")? }
         fail inaccessible()
     }
 }
