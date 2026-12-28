@@ -168,7 +168,7 @@ Other versions, nonempty folders and uncertain matches trigger a library scan.
 The worker retries interrupted cleanup. The default retention period for
 the shared source is five minutes (`DREWH_RETAIN_SECONDS=300`). Active
 playback, other requests and manually kept jobs are protected. The engine
-does not upload to peers. It deletes managed playback folders directly
+disables peer uploads by default. It deletes managed playback folders directly
 without using desktop Trash. Files saved elsewhere by the CLI stay under
 manual control. Unrecognized or replaced files require administrator review.
 
@@ -200,6 +200,7 @@ environment file. Byte values are integers. Changes take effect on recreation.
 | `DREWH_CACHE_BYTES` | 21474836480 | Temporary playback eviction target; active streams are protected |
 | `DREWH_DOWNLOADS` / `DREWH_USER_DOWNLOADS` | 3 / 2 | Concurrent jobs; a shared job uses a single slot |
 | `DREWH_DOWNLOAD_BPS` | 0 | Aggregate peer bytes per second; zero is unlimited |
+| `DREWH_UPLOAD_BPS` | 0 | Zero disables piece uploads. A positive value allows sharing downloaded pieces with up to four peers at this aggregate bytes-per-second limit. |
 | `DREWH_STREAMS` / `DREWH_USER_STREAMS` | 6 / 2 | Simultaneous web media responses globally and per user |
 | `DREWH_CONVERSIONS` | 2 | Concurrent web conversions, including thumbnails and subtitles |
 | `DREWH_JELLYFIN_VIDEO_TRANSCODING` | 0 | 0 assigns video conversion to Movies; 1 assigns it to Jellyfin |
@@ -207,7 +208,8 @@ environment file. Byte values are integers. Changes take effect on recreation.
 | `DREWH_MAGNETS` | 0 | 1 permits `magnet:?xt=urn:btih:` followed by a 40-character hex hash |
 
 Direct torrent URLs and magnets with arbitrary destinations are blocked.
-Configure trusted indexers for URL-based releases. Uploads remain disabled.
+Configure trusted indexers for URL-based releases. Only enable peer uploads
+when all downloaded content may be redistributed.
 Jellyfin uses its own active session policy, set to `DREWH_USER_STREAMS`.
 Use **Repair libraries** on existing members after changing the Jellyfin
 transcoding or session settings. Administrator policies remain untouched.

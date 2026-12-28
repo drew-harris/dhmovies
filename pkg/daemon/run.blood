@@ -14,7 +14,7 @@ pub bundle Running = { std.sys.Host, std.os.Libc, host.Calls, host.NetworkCalls,
 /// The real torrents.
 pub shareable service Swarm {
     /// Downloads and answers the orders in `hub` until those end. Says in `up` once it has started.
-    fn download(hub: Hub, up: std.sync.Channel<()>, state: str, peers: Option<Vec<std.sys.SocketAddr>>, interface: Option<str>, plain: bool, bandwidth: u64) fails { core.Error };
+    fn download(hub: Hub, up: std.sync.Channel<()>, state: str, peers: Option<Vec<std.sys.SocketAddr>>, interface: Option<str>, plain: bool, bandwidth: u64, upload: u64) fails { core.Error };
 }
 
 /// Why an engine did not start, or that another one serves this home.
@@ -203,6 +203,7 @@ fn is_certificate(der: Vec<u8>) -> bool {
 
 fn owner_config(env: Env, paths: Paths, settings: daemon.config.Config, downloads: str) -> OwnerConfig fails { core.Error } {
     let policy = if settings.jellyfin.is_some() { limits(env)? } else { Limits {} }
+    policy.upload = number(env,"UPLOAD_BPS",0,2147483647)?
     OwnerConfig {
         default_dir: downloads.clone(), probe_dir: daemon.files.join(paths.cache, "probes"), max_active: policy.downloads, limits:policy,
         save_resume_every: env.hook_duration(daemon.hooks.SAVE_RESUME_EVERY) ?? SAVE_RESUME_EVERY, stall_after: env.hook_duration(daemon.hooks.STALL_AFTER) ?? STALL_AFTER,
@@ -237,7 +238,7 @@ fn with_real(plan: Plan, signals: std.sys.SignalWatcher) -> u8 needs { Running, 
                 defer later.cancel()
                 let seekers = fork { searches.with { s => find_seeds(hub, s) } }
                 defer seekers.cancel()
-                let ran: Result<(), core.Error> = try Swarm.download(hub, up, plan.paths.state, peers, plan.settings.torrent_interface, plain_names(plan.env),plan.config.limits.bandwidth)
+                let ran: Result<(), core.Error> = try Swarm.download(hub, up, plan.paths.state, peers, plan.settings.torrent_interface, plain_names(plan.env),plan.config.limits.bandwidth, plan.config.limits.upload)
                 if ran is .Err(e) { std.sys.Process.exit(fail_start(.Some(plan.paths.clone()), e)) }
                 searches.with { s => s.stop() }
                 hub.seeds.close()

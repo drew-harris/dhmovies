@@ -109,10 +109,10 @@ enum Check {
 
 /// Starts the engine, which keeps its port and the DHT's nodes in the folder `state`. With `interface`, torrents reach peers
 /// only through that network interface. `plain_names` is `daemon.plain_names`.
-pub fn start(state: str, network: Network, interface: Option<str>, plain_names: bool, bandwidth: u64 = 0) -> Engine needs { Running } fails { core.Error } {
+pub fn start(state: str, network: Network, interface: Option<str>, plain_names: bool, bandwidth: u64 = 0, upload: u64 = 0) -> Engine needs { Running } fails { core.Error } {
     let ip: std.sys.Ipv4Addr = match network { .Public => std.sys.Ipv4Addr.UNSPECIFIED, .Loopback { .. } => std.sys.Ipv4Addr.LOCALHOST }
     let port = listen_port(daemon.files.join(state, LISTEN_PORT_FILE), .V4(ip))?
-    let settings = settings_for(network, port, interface)
+    let settings = settings_for(network, port, interface, upload)
     settings.ascii_names = plain_names
     settings.download_rate_limit = bandwidth.to_i64()
     let dht_state: Option<str> = if network == Network.Public { .Some(daemon.files.join(state, DHT_STATE_FILE)) } else { .None }
@@ -860,7 +860,7 @@ fn Keeper.poll(mut k: Keeper, most: u64) -> Vec<daemon.EngineEvent> needs { Runn
 }
 
 /// What the session is set to.
-fn settings_for(network: Network, port: u16, interface: Option<str>) -> btorrent.Settings {
+fn settings_for(network: Network, port: u16, interface: Option<str>, upload: u64 = 0) -> btorrent.Settings {
     let public = network == Network.Public
     let s = btorrent.Settings {
         // Finding peers and asking the router for a port happen on the home network, which a bound session stays off.
@@ -882,11 +882,12 @@ fn settings_for(network: Network, port: u16, interface: Option<str>) -> btorrent
         request_queue_time: 1,
         disk_io_write_mode: .OsCache, alert_queue_size: 10000,
         // While the disk hangs, this much waits for it in memory, and then peers wait too. By default it is 100 MiB.
-        max_queued_disk_bytes: 16777216,
+        max_queued_disk_bytes: 134217728,
         // Status, errors, storage, the DHT and finished pieces.
         alert_mask: 64 | 1 | 8 | 1024 | 4194304,
-        // Nothing is uploaded: peers stay choked, and what a choked peer asks for is refused.
-        choking_algorithm: .FixedSlots, unchoke_slots_limit: 0, allowed_fast_set_size: 0,
+        // A zero rate alone means unlimited to btorrent. Keep every peer choked unless explicitly enabled.
+        choking_algorithm: .FixedSlots, unchoke_slots_limit: if upload == 0 { 0 } else { 4 }, allowed_fast_set_size: 0,
+        upload_rate_limit: upload.to_i64(),
         // A port that is taken is given up for one the system picks, not for the next one.
         max_retry_port_bind: 0,
         // A peer that never answers over uTP is called over TCP as well after this many milliseconds. libtorrent has no such

@@ -116,8 +116,8 @@ fn seeded_at(rate: i64, f: Fixture, lacks: Vec<u32>, body: |std.sys.SocketAddr| 
 }
 
 /// Runs `body` with a started engine that knows `peers` and keeps its state in `state`.
-fn started(state: str, peers: Vec<std.sys.SocketAddr>, body: |mut Keeper| -> () from { body }) needs { Running } {
-    match move (try start(state, .Loopback { peers: peers.clone() }, .None, false)) {
+fn started(state: str, peers: Vec<std.sys.SocketAddr>, body: |mut Keeper| -> () from { body }, upload: u64 = 0) needs { Running } {
+    match move (try start(state, .Loopback { peers: peers.clone() }, .None, false, 0, upload)) {
         .Ok(e) => with_engine(move e, { mut k => body(mut k) }),
         .Err(e) => {
             daemon.log.say(e.line())
@@ -669,6 +669,14 @@ test "a torrent added again from resume data has no download limit" {
 }
 
 test "nothing is uploaded to a peer that needs it" {
+    check_sharing(0)?
+}
+
+test "a positive upload limit allows a peer to receive pieces" {
+    check_sharing(1048576)?
+}
+
+fn check_sharing(upload: u64) fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
         housed({ root =>
             let f = fixture("$root/seed", "off", [("a.bin", 60_000), ("b.bin", 40_000)], .V1)
@@ -681,18 +689,24 @@ test "nothing is uploaded to a peer that needs it" {
                 let peer: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.localhost((core.text.parse_u32(core.text.trim(port)) ?? 0).to_u16())]
                 started("$root/other", peer, { mut other =>
                     other.does(.Add(f.order("$root/dl", [true, true])))
-                    let end = std.sys.Clock.now() + 2 * SECOND
+                    let end = std.sys.Clock.now() + (if upload == 0 { 2 } else { 15 }) * SECOND
                     let met = false
                     while std.sys.Clock.now() < end {
                         let _ = k.idle(SECOND / 20)
                         let _ = other.idle(SECOND / 20)
                         if (try other.status(f.id)) is .Ok(s) && s.seeds == 1 { met = true }
+                        if upload > 0 && other.has(f.id) > 0 { break }
                     }
-                    expect(met)
-                    expect(other.has(f.id) == 0)
-                    expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload == 0)
+                    if upload == 0 {
+                        expect(met)
+                        expect(other.has(f.id) == 0)
+                        expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload == 0)
+                    } else {
+                        expect(other.has(f.id) > 0)
+                        expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload > 0)
+                    }
                 })
-            })
+            }, upload)
         })?
     }
 }
