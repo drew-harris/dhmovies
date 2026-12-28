@@ -14,7 +14,7 @@ def browser_switch(address, password):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as automation:
-        browser = automation.chromium.launch(channel="chrome")
+        browser = automation.chromium.launch(channel="chrome", executable_path=os.getenv("CHROME_BIN"))
         context = browser.new_context(base_url="http://" + address)
         page = context.new_page()
         page.set_default_timeout(10000)
@@ -32,7 +32,8 @@ def browser_switch(address, password):
         page.wait_for_selector('a[href*="tt0063350"]')
         page.evaluate("localStorage.setItem(`drewh:${drewhOwner}:torrential:positions`, 'private')")
         other = context.new_page()
-        other.goto("/downloads")
+        other.goto("/library")
+        other.locator("main summary").click()
         other.get_by_role("button", name="Source", exact=True).click(timeout=10000)
         other.get_by_text("Fixture", exact=True).first.wait_for(timeout=10000)
         assert other.get_by_text("one.mp4", exact=True).is_visible()
@@ -45,7 +46,7 @@ def browser_switch(address, password):
         assert bob and alice and bob != alice
         assert not page.evaluate("id => Object.keys(localStorage).some(k => k.startsWith(`drewh:${id}:`))", alice)
         assert not page.locator('a[href*="tt0063350"]').count()
-        page.goto("/downloads")
+        page.goto("/library")
         page.wait_for_selector("#root > *")
         assert "Fixture" not in page.inner_text("body") and not page.locator("[data-file]").count()
         browser.close()

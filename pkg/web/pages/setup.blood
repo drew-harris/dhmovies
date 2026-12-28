@@ -1,0 +1,90 @@
+namespace web
+
+@derive(Copy)
+pub enum SetupMsg { Read, Dismiss(bool), Copy, Copied(bool) }
+pub struct Setup {
+    loaded: bool = false
+    welcome: bool = false
+    server: str = ""
+    status: str = ""
+}
+
+impl web.wire.Wire for Setup {
+    fn of(mut r: web.wire.Reader, v: u32) -> Setup {
+        let seen: bool = web.wire.need(mut r, v, "welcomed")
+        Setup { loaded: true, welcome: !seen, server: web.wire.need(mut r, v, "server") }
+    }
+}
+
+fn App.setup_read(mut a: App) needs { Page } {
+    if !a.setup.loaded { let _ = a.ask("/api/auth/setup", .Setup(.Read)) }
+}
+
+fn App.setup_heard(mut a: App, m: SetupMsg, reply: web.api.Reply) needs { Page } {
+    match m {
+        .Read => match (try reply.read<Setup>()) {
+            .Ok(info) => a.setup = info,
+            .Err(_) => a.setup.status = "Couldn’t load the server address. Refresh to try again.",
+        },
+        .Dismiss(tv) => {
+            a.setup.welcome = false
+            let _ = a.ask_on("/api/auth/setup", "{}", .Idle)
+            if tv { navigate(mut a, "/tv", false) }
+        }
+        .Copy => {
+            let clipboard = web.js.GLOBAL.get("navigator").get("clipboard")
+            if clipboard.exists() {
+                let done = clipboard.call("writeText", [web.js.text(a.setup.server)])
+                let _ = a.slots.settle(done, .Setup(.Copied(true)), .Setup(.Copied(false)))
+            } else { a.then(.Setup(.Copied(false))) }
+        }
+        .Copied(ok) => a.setup.status = if ok { "Address copied." } else { "Select the address above and copy it manually." },
+    }
+}
+
+fn welcome_view() -> web.dom.Node needs { Page } {
+    el("section", "flex flex-col gap-3 rounded-2xl bg-raised p-4 text-sm text-soft", [set("id", "welcome")], [
+        say("h2", "text-lg font-medium text-ink", "Welcome to Drewh Movies"),
+        say("p", "", "Search for a movie and choose Watch now to stream it here. Bookmark saves the title for later."),
+        say("p", "", "Want to watch on TV? Choose Add to Library. Your movie will appear in Jellyfin automatically. You already have an account: use your Drewh Movies username and password."),
+        div("flex flex-wrap gap-2", [
+            press(button_class(.Primary, .Medium), .Setup(.Dismiss(false)), [], [txt("Start browsing")]),
+            press(button_class(.Secondary, .Medium), .Setup(.Dismiss(true)), [], [txt("Set up my TV")]),
+        ]),
+    ])
+}
+
+fn tv_view(a: App) -> web.dom.Node needs { Page } {
+    let server = a.setup.server
+    let available = server.starts_with("https://") || server.starts_with("http://")
+    let username = web.js.GLOBAL.get("drewhUsername").to_text()
+    collection_page(a, .Tv, [
+        say("h1", "text-2xl font-semibold text-ink", "Watch on TV"),
+        say("p", "text-soft", "Jellyfin is the TV app for your Drewh Movies library. You already have an account."),
+        say("h2", "pt-6 font-medium text-ink", "1. Install the TV app"),
+        say("p", "text-sm text-soft", "Search for Jellyfin in the app store on Android TV, Google TV, Fire TV or Roku. On Apple TV, search for Swiftfin."),
+        el("a", "self-start text-sm text-action", [set("href", "https://jellyfin.org/downloads/clients/"), set("rel", "noreferrer")], [txt("Find an app for another device ↗")]),
+        say("h2", "pt-6 font-medium text-ink", "2. Connect to the server"),
+        if available {
+            div("flex flex-col gap-2", [
+                say("p", "text-sm text-soft", "Open the app, choose Add Server and enter the full address below."),
+                div("flex flex-wrap items-center justify-between gap-2 rounded-lg bg-raised p-4", [
+                    say("code", "min-w-0 select-all wrap-anywhere text-ink", server),
+                    press(button_class(.Secondary, .Medium), .Setup(.Copy), [], [txt("Copy address")]),
+                ]),
+                if server.contains(".localhost") || server.contains("://localhost") || server.contains("://127.0.0.1") {
+                    say("p", "text-sm text-error", "This address only works on this computer. Ask your administrator for an address your TV can reach.")
+                } else { none() },
+            ])
+        } else if a.setup.loaded { say("p", "text-sm text-soft", "Ask your administrator for the Jellyfin server address.") } else { none() },
+        el("p", "text-sm text-action", [set("role", "status")], [txt(a.setup.status)]),
+        say("h2", "pt-4 font-medium text-ink wrap-anywhere", "3. Sign in as $username"),
+        say("p", "text-sm text-soft", "Choose manual sign-in if prompted. Use your Drewh Movies password."),
+        say("h2", "pt-6 font-medium text-ink", "4. Find your movies"),
+        say("p", "text-sm text-soft", "Choose Add to Library on a movie here. Once it says Ready in Jellyfin, open your library on the TV. Watch now streams here without adding the movie."),
+        div("flex flex-wrap gap-2 pt-4", [
+            link("/library", button_class(.Primary, .Medium), [], [txt("View Library")]),
+            if available { el("a", button_class(.Secondary, .Medium), [set("href", server), set("rel", "noreferrer")], [txt("Open Jellyfin ↗")]) } else { none() },
+        ]),
+    ])
+}

@@ -1,4 +1,4 @@
-# Movie titles and posters in Library and Downloads
+# Movies in Library and administrator transfers
 
 Someone downloads *Interstellar* and sees the same
 poster, title and year they picked in Search, from the first progress update
@@ -7,19 +7,26 @@ the copies apart and manage each one independently.
 
 ## What people see
 
-| | Library | Downloads |
-| --- | --- | --- |
-| Main question | What can I watch? | What is happening to this transfer? |
-| Layout | Poster-led rows with room for playback and import actions | Compact rows with a smaller poster and the existing live meter |
-| Example heading | **Interstellar** (2014) | **Interstellar** (2014) |
-| Secondary line | 4K · HEVC · 12.4 GiB · Available in Jellyfin | 4K · HEVC · 7.8 of 12.4 GiB · 63% |
-| Visible actions | Watch, Open in Jellyfin, Source | Watch, Source, existing transfer controls |
+**Library** shows personal copies, grouped by progress, issues and Jellyfin
+availability. `/downloads` opens `/library?filter=downloading`. Downloading
+includes movies that have finished transferring and are being added to
+Jellyfin. The progress bar shows **Downloading To Jellyfin** and the percentage.
+A badge shows a spinner during import, a red crossed-out TV on failure and a green check
+once Jellyfin confirms the item. **Source** shows the
+transfer details and any error. Temporary streams are collapsed under All.
+
+**Watch on TV** shows the public Jellyfin address and the current username.
+The welcome card appears on Search until the user dismisses it or chooses
+TV setup. Dismissal is recorded per account, across browsers.
+
+**Account → Transfers** (`/transfers`) is for administrators. One transfer
+can serve multiple users and contain several movies.
 
 Keep the current palette, typography and page width. Reuse the Search poster
 ratio and reserve its space even when artwork fails. Show only known facts.
 Let long titles wrap and move actions below the text on narrow screens.
 Keep errors, retry actions, speed, peers and ETA visible when applicable.
-Keep temporary streams separate with their existing Download action.
+Keep temporary streams separate with an Add to Library action.
 
 - **Poster and title** open the movie page. **Watch** always plays the selected
   copy via `/watch/{job}?file={index}`. It must never start a new source search.
@@ -27,9 +34,11 @@ Keep temporary streams separate with their existing Download action.
   torrent name, original video filename, file index, size and job ID. Offer
   **Browse other sources** through the existing title page when linked.
   Keep source details accessible on touch, keyboard and TV remotes.
-- **Download** beside a film's listed release lets the user pick
-  an exact edition. Keep the main Download button for automatic selection.
-  Show the movie and chosen release on the confirmation screen. If that
+- **Add to Library** beside a film's listed release lets the user pick
+  an exact edition. The main Add to Library button uses automatic selection.
+  The confirmation dialog stays over the current page and closes once the
+  server accepts the request. Cancel or Escape returns to the same page.
+  Show the movie and chosen release in the dialog. If that
   release fails, let the user choose again without silently switching copies.
 - **Multiple copies** stay separate. Show quality and size up front. If those
   match too, show a short job ID and file index. Use the same distinctions in
@@ -83,22 +92,22 @@ Keep temporary streams separate with their existing Download action.
       endpoint as `video`, `source` and `intent`. Keep raw torrent search on
       `/api/play` and preserve server-side source validation.
 - [x] In [Library](../pkg/web/pages/library.blood), render one row per request. Keep
-      Watch, Open in Jellyfin, Download, Retry, Replace, Cancel and Remove
+      Watch, Open in Jellyfin, Add to Library, Retry, Replace, Cancel and Remove
       available in their current states. Update rows by job and file instead
       of replacing the list every four seconds. Preserve focus, expanded
       details and replacement selections as progress changes.
-- [x] In [Downloads](../pkg/web/pages/downloads.blood), keep
+- [x] In [Transfers](../pkg/web/pages/downloads.blood), keep
       [events](../pkg/web/jobs.blood) authoritative for live job state. Fetch
       requests in one batch on entry and reconnect, then refresh while visible
       to catch file changes within an existing job. Redraw changed rows on
       metadata arrival even if the job is idle. Ignore stale responses.
 - [x] Keep one meter and one set of job controls per torrent. For multiple
       requested videos, show each movie with its own Watch and eligible
-      **Save to this device** targeting that file, bypassing the current
+      **Save to device** targeting that file, bypassing the current
       largest-video heuristic. Preserve original filenames on save. Keep the
       existing job view for admin transfers without a personal request.
-- [x] Make removal scope explicit. Library affects one request. Downloads
-      Remove for a regular user releases their access to the whole job.
+- [x] Make removal scope explicit. Library affects one request. Removing a
+      transfer affects the whole job.
       Keep physical pause, resume, retry and file deletion admin-only. Retain
       existing confirmations and Trash behavior.
 
@@ -117,8 +126,8 @@ the replacement, and check both filenames before confirming **Replace**.
 
 ## Regression checklist
 
-- Automatic selection, a pinned source, Play and download, and a promoted
-      stream show the same movie on both pages after restart. Test upgrades
+- Automatic selection, a pinned source, Add and watch now, and a promoted
+      stream show the same movie in Library after restart. Test upgrades
       with and without stored IDs, offline catalog, missing art and raw torrents.
 - Download two editions of one film and two films in one torrent. Watch,
       save, replace and remove the intended copy. Confirm a second user's

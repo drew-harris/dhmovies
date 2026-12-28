@@ -5,7 +5,13 @@ Linux seedbox. The development stack runs the existing player alongside Jellyfin
 Web access requires an enabled local account linked by Jellyfin ID. Only the
 initial administrator is provisioned automatically. Use **Account** to create
 members and set [resource limits](docs/auth-testing.md#resource-limits).
-**Library** manages private Jellyfin imports and shared downloads.
+
+Choose **Watch now** to stream in the browser, **Bookmark** to remember a
+title, or **Add to Library** to keep a movie. **Library** shows progress and
+any issues. When a movie says **Ready in Jellyfin**, open Jellyfin on your TV.
+**Watch on TV** shows the server address and sign-in instructions. Use your
+Drewh Movies credentials. Administrators manage shared jobs under
+**Account → Transfers**.
 
 ## Local development
 

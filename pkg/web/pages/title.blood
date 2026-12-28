@@ -149,7 +149,7 @@ struct Primary {
 fn primary_of(page: core.TitlePage) -> Option<Primary> {
     let target = match page.play_target { .Some(t) => t.clone(), .None => return .None }
     let episode = web.words.find_episode(page.details.seasons, target.video)
-    let verb = if target.resume_at.is_some() { "Resume" } else { "Play" }
+    let verb = if target.resume_at.is_some() { "Resume" } else if episode.is_some() { "Play" } else { "Watch now" }
     let duration = 0.0
     for w in page.watched {
         if w.video == target.video {
@@ -232,25 +232,32 @@ pub fn details_view(a: App) -> web.dom.Node needs { Page } {
                 txt(p.label),
                 if p.left.is_empty() { none() } else { say("span", "font-normal text-paper/65 tabular-nums", p.left) },
             ]),
-            cast_button(a, .Page, "page", "Play on TV", web.api.CastStart { video: .Some(p.video.clone()) }),
         ],
         .None => [say("p", "text-sm text-pencil", "No episode has aired yet."), none()],
     }
-    play.push(press(button_class(.Secondary, .Large), .Title(.Save), [set("aria-pressed", word(page.saved))], [
-        svg(web.icon.BOOKMARK_16, if page.saved { "size-4 fill-action" } else { "size-4 fill-soft" }),
-        txt(if page.saved { "Saved" } else { "Save" }),
-    ]))
     let series = d.card.kind == core.TitleKind.Series
     if !series {
-        play.push(link("/library?video=$id", button_class(.Secondary, .Large), [], [txt("Download")]))
+        let kept = a.library.rows.any { r => r.intent != "stream" && movie_id(r) == id }
+        play.push(if kept { link("/library", button_class(.Secondary, .Large), [], [txt("✓ In Library")]) }
+            else { press(button_class(.Secondary, .Large), .Library(.Open {
+                target: .Video { id: id.clone(), source: .None }, release: "", file: .None,
+            }), [set("aria-haspopup", "dialog")], [txt("Add to Library")]) })
     }
+    if primary is .Some(p) {
+        play.push(cast_button(a, .Page, "page", "Play on TV", web.api.CastStart { video: .Some(p.video.clone()) }))
+    }
+    play.push(press(button_class(.Secondary, .Large), .Title(.Save), [set("aria-pressed", word(page.saved))], [
+        svg(web.icon.BOOKMARK_16, if page.saved { "size-4 fill-action" } else { "size-4 fill-soft" }),
+        txt(if page.saved { "Bookmarked" } else { "Bookmark" }),
+    ]))
     box("main", "flex flex-col gap-12 pt-[min(24vh,--spacing(52))]", [
         box("section", "flex max-w-xl flex-col gap-5", [
             box("h1", "flex min-h-24 items-end sm:min-h-32", [if d.art.logo { logo(a, web.api.art_url(id, .Logo), d.card.name, named) } else { named }]),
             facts_view(page),
             match d.synopsis { .Some(s) => if s.is_empty() { none() } else { say("p", "max-w-[60ch] text-base text-pretty text-soft", s) }, .None => none() },
             if d.cast.is_empty() { none() } else { say("p", "text-sm text-pretty text-pencil", web.text.glue(["Starring ", web.format.list(d.cast)])) },
-            div("flex flex-wrap items-center gap-2 pt-1", play),
+            div("flex items-center gap-2 pt-1 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-1 max-sm:whitespace-nowrap max-sm:[scrollbar-width:none] max-sm:*:shrink-0 sm:flex-wrap", play),
+            if series { none() } else { say("p", "text-sm text-soft", "Watch here now, or add this movie to your Library to watch it in Jellyfin on your TV. Bookmarks just save the title for later.") },
         ]),
         if a.title.listed.is_empty() { none() } else { sources_view(a, page, series).keyed(a.title.listed) },
         if series { episodes_view(a, page) } else { none() },
@@ -290,9 +297,10 @@ fn sources_view(a: App, page: core.TitlePage, series: bool) -> web.dom.Node need
                 none()
             }
             if !series && web.release.is_video(r) {
-                let href = "/library?video=$video&source=${web.text.encoded(id)}#release=${web.text.encoded(r.name)}"
                 action = div("flex shrink-0 items-center gap-1", [
-                    link(href, button_class(.Quiet, .Medium), [set("aria-label", "Download this source: ${r.name}")], [txt("Download")]),
+                    press(ADD_RELEASE, .Library(.Open {
+                        target: .Video { id: video.clone(), source: .Some(id.clone()) }, release: r.name.clone(), file: .None,
+                    }), [set("aria-haspopup", "dialog"), set("aria-label", "Add to Library from this source: ${r.name}")], [svg(web.icon.PLUS_16, "size-4"), txt("Add to Library")]),
                     action,
                 ])
             }
@@ -316,7 +324,7 @@ fn sources_view(a: App, page: core.TitlePage, series: bool) -> web.dom.Node need
             el("div", "flex flex-col gap-2", [set("id", "sources")], [
                 el("p", "text-sm text-pretty text-pencil tabular-nums", [set("aria-live", "polite")], [txt(sources_status(state, if series { "episode" } else { "film" }))]),
                 if items.is_empty() { none() } else {
-                    el("ol", "-mx-3 flex flex-col gap-px aria-busy:opacity-50", [set("role", "list"), set("aria-label", "Sources"), set("aria-busy", word(stale))], items)
+                    el("ol", RELEASE_LIST, [set("role", "list"), set("aria-label", "Sources"), set("aria-busy", word(stale))], items)
                 },
             ])
         } else {

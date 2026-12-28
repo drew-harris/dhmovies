@@ -45,6 +45,7 @@ pub enum Msg {
     Title(TitleMsg),
     Torrents(TorrentsMsg),
     Downloads(DownloadsMsg),
+    Setup(SetupMsg),
     Account(AccountMsg),
     Library(LibraryMsg),
     Devices(DevicesMsg),
@@ -126,6 +127,7 @@ pub struct App {
     title: TitleView = TitleView {}
     torrents: TorrentsPage = TorrentsPage {}
     downloads: DownloadsPage = DownloadsPage {}
+    setup: Setup = Setup {}
     account: AccountPage = AccountPage {}
     library: LibraryPage = LibraryPage {}
     devices: DevicesPage = DevicesPage {}
@@ -243,6 +245,7 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
         .Title(m) => a.title_heard(move m, ev, reply),
         .Torrents(m) => a.torrents_heard(move m, ev),
         .Downloads(m) => a.downloads_heard(move m, reply),
+        .Setup(m) => a.setup_heard(m, reply),
         .Account(m) => a.account_heard(move m, ev, reply),
         .Library(m) => a.library_heard(move m, ev, reply),
         .Devices(m) => a.devices_heard(move m, reply),
@@ -258,6 +261,13 @@ fn update(mut a: App, move msg: Msg, ev: web.js.Val, move reply: web.api.Reply) 
 
 fn key(mut a: App, ev: web.js.Val) needs { Page } {
     a.quiet = true
+    if a.library.target.is_some() {
+        if web.keys.Press.of(ev).is_back() {
+            swallow(ev)
+            if !a.library.busy { a.library_close(); a.quiet = false }
+        }
+        return
+    }
     if a.nav_open && ev.get("key").to_text() == "Escape" {
         a.nav_open = false
         a.quiet = false
@@ -323,6 +333,10 @@ pub fn go_back(mut a: App, fallback: str) needs { Page } {
 
 fn here() -> web.route.Route needs { Page } {
     let location = web.js.GLOBAL.get("location")
+    let path = location.get("pathname").to_text()
+    if path == "/downloads" || path == "/downloads/" || (path == "/transfers" && !administrator()) {
+        let _ = history().call("replaceState", [history().get("state"), web.js.text(""), web.js.text("/library?filter=downloading")])
+    }
     web.route.parse(location.get("pathname").to_text(), location.get("search").to_text())
 }
 
@@ -356,9 +370,9 @@ fn arrive(mut a: App) needs { Page } {
     for owner in [Owner.Torrents, Owner.Title, Owner.Player] { a.stream_drop(owner) }
     a.field_leave()
     a.picker_leave()
+    a.library_leave()
     match a.route {
         .Account => a.account = AccountPage {},
-        .Library { .. } | .Downloads => a.library_leave(),
         .Devices => a.devices_leave(),
         .Torrents { .. } => a.torrents_leave(),
         .Play { .. } | .Watch { .. } => a.player_leave(),
@@ -389,10 +403,11 @@ fn mounted(mut a: App) needs { Page } {
         }
     }
     match a.route {
-        .Home { .. } => a.home_mounted(),
-        .Title { .. } => a.title_mounted(),
+        .Home { .. } => { a.home_mounted(); a.setup_read() },
+        .Tv => { name_tab("Watch on TV · Drewh Movies"); a.setup_read() },
+        .Title { .. } => { a.title_mounted(); a.library_read() },
         .Torrents { .. } => a.torrents_mounted(),
-        .Downloads => a.downloads_mounted(),
+        .Downloads => if administrator() { a.downloads_mounted() },
         .Login => name_tab("Sign in · Drewh Movies"),
         .Account => a.account_mounted(),
         .Library { .. } => a.library_mounted(),
@@ -408,7 +423,8 @@ fn view(a: App) -> Vec<web.dom.Node> needs { Page } {
         .Home { query } => home_view(a, query),
         .Title { id, .. } => title_view(a, id),
         .Torrents { query, everything } => torrents_view(a, query, everything),
-        .Downloads => downloads_view(a),
+        .Downloads => if administrator() { downloads_view(a) } else { none() },
+        .Tv => tv_view(a),
         .Login => login_view(a),
         .Account => account_view(a),
         .Library { .. } => library_view(a),
@@ -422,7 +438,13 @@ fn view(a: App) -> Vec<web.dom.Node> needs { Page } {
     let bar = remotes_view(a)
     // Try again starts a title's page over.
     let round = if a.route is .Play { .. } { web.text.glue([" ", web.text.whole(a.player.round.to_u64())]) } else { "" }
-    [page.keyed(web.text.glue([a.route.place(), round])), bar.0, bar.1]
+    let modal = match a.library.target { .Some(target) => library_prompt(a, target), .None => none() }
+    let added = if !a.library.notice.is_empty() && a.route is .Title { .. } | .Torrents { .. } {
+        el("div", "pointer-events-none fixed inset-x-3 z-20 mx-auto flex max-w-md items-center justify-center gap-2 rounded-xl bg-raised p-4 text-action shadow-xl", [
+            set("role", "status"), style("bottom", "max(2rem, env(safe-area-inset-bottom))"),
+        ], [svg(web.icon.CHECK_16, "size-4"), txt(a.library.notice)])
+    } else { none() }
+    [page.keyed(web.text.glue([a.route.place(), round])), bar.0, bar.1, modal, added]
 }
 
 /// What a part of the page shows now.
@@ -447,7 +469,7 @@ fn settle(mut a: App) needs { Page } {
             a.settled = a.turn
             if a.route is .Title { .. } { a.title_settle() } else { a.torrents_settle() }
         },
-        .Downloads => a.downloads_settle(),
+        .Downloads => if administrator() { a.downloads_settle() },
         .Play { .. } | .Watch { .. } => a.player_settle(),
         _ => {}
     }
@@ -498,6 +520,7 @@ pub fn start() -> u64 needs { web.js.Js } {
     let at = std.hot.box_new(web.dom.Draft { tv, languages: names })
     let draft = web.dom.Drafts.of(at)
     provide { Browser.Live, web.dom.Pen.Live(draft) } {
+        let route = here()
         let a = App {
             page: web.dom.mount(document.call("getElementById", [web.js.text("root")])),
             sheets: web.dom.mount(document.get("body")),
@@ -506,7 +529,7 @@ pub fn start() -> u64 needs { web.js.Js } {
             tv,
             draft: at,
             href: web.js.GLOBAL.get("location").get("href").to_text(),
-            route: here(),
+            route,
         }
         a.hear("popstate", .Moved, false)
         a.hear("keydown", .Key, false)

@@ -228,7 +228,7 @@ fn login_view(a: App) -> web.dom.Node needs { Page } {
     box("main", "mx-auto flex min-h-dvh max-w-md flex-col gap-3 px-page pt-[min(8vh,--spacing(16))]", [
         say("p", "text-base font-semibold tracking-tight text-ink", "Drewh Movies"),
         say("h1", "pt-6 text-lg font-medium text-ink", "Sign in"),
-        say("p", "text-sm text-soft", "Use your linked Jellyfin account."),
+        say("p", "text-sm text-soft", "Use the same username and password here and in Jellyfin."),
         account_form("signin", .SignIn, [
             account_input("Username", "username", "username", false),
             account_input("Password", "password", "current-password", true),
@@ -339,7 +339,10 @@ fn account_view(a: App) -> web.dom.Node needs { Page } {
                 say("h1", "wrap-anywhere text-lg font-medium text-ink", web.js.GLOBAL.get("drewhUsername").to_text()),
                 say("p", "text-sm text-soft", if administrator() { "Administrator" } else { "Member" }),
             ]),
-            account_button("Sign out", .SignOut, p.busy).with(set("id", "logout")),
+            div("flex flex-wrap gap-2", [
+                if administrator() { link("/transfers", button_class(.Secondary, .Medium), [], [txt("Transfers")]) } else { none() },
+                account_button("Sign out", .SignOut, p.busy).with(set("id", "logout")),
+            ]),
         ]),
         el("div", "mt-3 flex flex-wrap justify-between gap-x-2 border-b border-rule sm:justify-start sm:gap-x-7", [
             set("role", "tablist"), set("aria-label", "Account"),

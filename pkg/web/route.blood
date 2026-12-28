@@ -11,10 +11,10 @@ pub enum Route {
     Play { video: str, source: Option<str> },
     Torrents { query: str, everything: bool },
     Watch { target: str, file: Option<u32> },
-    Downloads,
+    Downloads, Tv,
     Login,
     Account,
-    Library { request: Option<Download> },
+    Library { request: Option<Download>, filter: str },
     /// The phones and TVs that watch from this machine, and the code that adds one.
     Devices,
     Missing,
@@ -33,9 +33,10 @@ pub fn Route.place(r: Route) -> str {
         .Torrents { .. } => "torrents",
         .Watch { target, file } => match file { .Some(f) => web.text.glue(["watch ", target, " ", web.text.whole(f.to_u64())]), .None => web.text.glue(["watch ", target]) },
         .Downloads => "downloads",
+        .Tv => "tv",
         .Login => "login",
         .Account => "account",
-        .Library { request } => match request {
+        .Library { request, .. } => match request {
             .Some(.Video { id, source }) => web.text.glue(["library video ", id, " ", source ?? ""]),
             .Some(.Reference(id)) => "library ref $id",
             .None => "library",
@@ -90,13 +91,16 @@ pub fn parse(path: str, search: str) -> Route {
             }
             return .Watch { target: parts[1].clone(), file }
         },
-        "downloads" => if n == 1 { return .Downloads },
+        "downloads" => if n == 1 { return .Library { request: .None, filter: "downloading" } },
+        "transfers" => if n == 1 { return .Downloads },
+        "tv" => if n == 1 { return .Tv },
         "login" => if path == "/login" { return .Login },
         "account" => if n == 1 { return .Account },
         "library" => if n == 1 {
             let request: Option<Download> = if get.first("video") is .Some(id) && !id.is_empty() { .Some(.Video { id, source: get.first("source").filter { s => !s.is_empty() } }) }
                 else if get.first("ref") is .Some(id) && !id.is_empty() { .Some(.Reference(id)) } else { .None }
-            return .Library { request }
+            let filter = get.first("filter") ?? ""
+            return .Library { request, filter: match filter { "downloading" | "ready" | "issues" => filter, _ => "" } }
         },
         "devices" => if n == 1 { return .Devices },
         _ => {}
@@ -162,7 +166,9 @@ test "addresses name their pages" {
     assert parse("/watch/ab", "?file=abc") == Route.Watch { target: "ab", file: .None }
     assert parse("/watch/ab", "?file=") == Route.Watch { target: "ab", file: .Some(0) }
     assert parse("/watch/%zz", "") == Route.Watch { target: "%zz", file: .None }
-    assert parse("/downloads/", "") == Route.Downloads
+    assert parse("/downloads/", "") == parse("/library", "?filter=downloading")
+    assert parse("/transfers", "") == Route.Downloads
+    assert parse("/tv", "") == Route.Tv
     assert parse("/devices/x", "") == Route.Missing
 }
 
@@ -176,14 +182,14 @@ test "a page's address reads back as the page" {
 test "account pages and download prompts use the app router" {
     assert parse("/login", "") == Route.Login
     assert parse("/account", "") == Route.Account
-    assert parse("/library", "") == Route.Library { request: .None }
+    assert parse("/library", "") == Route.Library { request: .None, filter: "" }
     assert parse("/library", "?video=&ref=") == parse("/library", "")
     let reference = parse("/library", "?ref=magnet%3A%3Fxt%3D1%26dn%3DA%2BB")
-    assert reference == Route.Library { request: .Some(.Reference("magnet:?xt=1&dn=A+B")) }
+    assert reference == Route.Library { filter: "", request: .Some(.Reference("magnet:?xt=1&dn=A+B")) }
     let video = parse("/library", "?video=tt0903747:3:5")
-    assert video == Route.Library { request: .Some(.Video { id: "tt0903747:3:5", source: .None }) }
+    assert video == Route.Library { filter: "", request: .Some(.Video { id: "tt0903747:3:5", source: .None }) }
     let pinned = parse("/library", "?video=tt0903747:3:5&source=a%2Bb")
-    assert pinned == Route.Library { request: .Some(.Video { id: "tt0903747:3:5", source: .Some("a+b") }) }
+    assert pinned == Route.Library { filter: "", request: .Some(.Video { id: "tt0903747:3:5", source: .Some("a+b") }) }
     assert pinned.place() != video.place()
     assert reference.place() != video.place()
     assert video.place() != parse("/library", "").place()

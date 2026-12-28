@@ -108,6 +108,17 @@ fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bo
         }
     }
     if path.starts_with("/api/auth/") {
+        if path == "/api/auth/setup" {
+            let seen = ctx.devices.welcomed(who) ?? return c.empty(ctx, "503 Service Unavailable", "", false)?
+            if post && !seen {
+                ctx.devices.audit("welcome-dismissed", who.user.id) ?? return c.empty(ctx, "503 Service Unavailable", "", false)?
+            }
+            let server = match ctx.accounts {
+                .Required { public_url: .Some(url), .. } => url.clone(),
+                _ => "",
+            }
+            return c.json(ctx, "200 OK", "{\"welcomed\":${seen || post},\"server\":${core.json.encode(server)}}", r)?
+        }
         if !post && path == "/api/auth/me" { return c.json(ctx, "200 OK", core.json.encode(who.user), r)? }
         if !post && path == "/api/auth/sessions" {
             let sessions = ctx.devices.sessions(who) ?? return c.empty(ctx, "503 Service Unavailable", "", false)?

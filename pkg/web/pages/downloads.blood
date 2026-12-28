@@ -38,7 +38,7 @@ struct ChangeReply { changes: Vec<core.Change> }
 impl web.wire.Wire for ChangeReply { fn of(mut r: web.wire.Reader, v: u32) -> ChangeReply { ChangeReply { changes: web.wire.need(mut r, v, "changes") } } }
 
 fn App.downloads_mounted(mut a: App) needs { Page } {
-    name_tab("Downloads · Drewh Movies")
+    name_tab("Transfers · Drewh Movies")
     a.downloads = DownloadsPage {}
     a.library_follow()
 }
@@ -237,8 +237,10 @@ fn downloads_view(a: App) -> web.dom.Node needs { Page } {
             if grouped && !a.library.rows.any({ r => r.id == id }) { others.push(row) } else { mine.push(row) }
         }
     }
-    collection_page(a, .Downloads, [
-        say("h1", "text-lg font-medium text-ink", if grouped || loading { "My downloads" } else { "Downloads" }),
+    collection_page(a, .Account, [
+        say("h1", "text-lg font-medium text-ink", "Server transfers"),
+        say("p", "text-sm text-soft", "Pausing or removing a transfer affects everyone using it. Manage individual copies in Library."),
+        if grouped || loading { say("h2", "pt-4 font-medium text-ink", "My transfers") } else { none() },
         match a.downloads.problem { .Some(error) => complaint(error, "text-sm text-pretty text-error"), .None => none() },
         match a.downloads.notice { .Some(said) => el("p", "text-sm text-pretty text-pencil", [set("role", "status")], [txt(said)]), .None => none() },
         library_status(a.library),

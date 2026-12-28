@@ -264,7 +264,7 @@ pub fn posters(a: App, results: bool) -> web.dom.Node needs { Page } {
     }
     let stale = results && a.home.titles is .Searching { .. }
     el("ol", "grid grid-cols-2 gap-x-4 gap-y-6 aria-busy:opacity-50 min-[30rem]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5", [
-        set("role", "list"), set("aria-label", if results { "Films and shows" } else { "Saved" }), set("aria-busy", word(stale)), on("keydown", .Home(.Grid { results })),
+        set("role", "list"), set("aria-label", if results { "Films and shows" } else { "Bookmarks" }), set("aria-busy", word(stale)), on("keydown", .Home(.Grid { results })),
     ], items)
 }
 
@@ -353,7 +353,7 @@ fn shelf_view(a: App) -> web.dom.Node needs { Page } {
         },
         if home.saved.is_empty() { none() } else {
             el("section", "flex flex-col gap-3", [set("aria-labelledby", "saved")], [
-                el("h2", "text-sm font-medium text-pencil", [set("id", "saved")], [txt("Saved")]),
+                el("h2", "text-sm font-medium text-pencil", [set("id", "saved")], [txt("Bookmarks")]),
                 title_grid(a, false),
             ])
         },
@@ -365,6 +365,7 @@ fn home_view(a: App, query: str) -> web.dom.Node needs { Page } {
     page_layout(a, .Search,
         box("main", "flex flex-col gap-3 pt-[min(8vh,--spacing(16))]", [
             search_field(a, "Search films and shows", "Search for a film or a show", a.home.titles is .Searching { .. }, titles_status(a.home.titles), none()),
+            if words.is_empty() && a.setup.welcome { welcome_view() } else { none() },
             if words.is_empty() { shelf_view(a).keyed("shelf") } else { titles_view(a, words) },
         ]))
 }

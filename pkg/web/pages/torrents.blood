@@ -228,14 +228,21 @@ pub fn results_view(a: App) -> web.dom.Node needs { Page } {
         let looks = (if id == selected { 1u64 } else { 0 }) + (if id == a.torrents.copied { 2 } else { 0 }) + minute * 4
         rows.push(part("li", id, .Result { i }, a.streams[Owner.Torrents.at()].turn, looks))
     }
-    el("ol", "-mx-3 flex flex-col gap-px aria-busy:opacity-50", [set("role", "list"), set("aria-label", "Results"), set("aria-busy", word(stale))], rows)
+    el("ol", RELEASE_LIST, [set("role", "list"), set("aria-label", "Results"), set("aria-busy", word(stale))], rows)
 }
+
+const RELEASE_LIST: str = "flex flex-col gap-2 aria-busy:opacity-50 sm:-mx-3 sm:gap-px"
+const ADD_RELEASE: str = "inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-medium whitespace-nowrap text-action hover:bg-white/5 sm:min-h-8 sm:px-3"
 
 pub fn result_part(a: App, i: u64) -> web.dom.Node needs { Page } {
     let r = a.releases(.Torrents)[i]
     let id = r.id.text()
     let selected = match a.selected() { .Some(s) => s.id == r.id, .None => false }
-    let download = if web.release.is_video(r) { link("/library?ref=${web.text.encoded(id)}", button_class(.Quiet, .Medium), [], [txt("Download")]) } else { none() }
+    let download = if web.release.is_video(r) {
+        press(ADD_RELEASE, .Library(.Open {
+            target: .Reference(id.clone()), release: r.name.clone(), file: .None,
+        }), [set("aria-haspopup", "dialog")], [svg(web.icon.PLUS_16, "size-4"), txt("Add to Library")])
+    } else { none() }
     result_row(r, Row { href: web.route.watch(id, .None), listed: true, selected, copied: id == a.torrents.copied, tv: a.tv }, download)
 }
 
@@ -270,7 +277,7 @@ struct Row {
 
 const DASH: str = "–"
 
-/// `action` is another way to play the release, beside the row, such as Play on TV.
+/// On phones the link spans the card, with a separate action beside the stats.
 fn result_row(r: core.Release, row: Row, action: web.dom.Node) -> web.dom.Node needs { Page } {
     let name = web.release.readable(r.name)
     let quality = r.quality()
@@ -292,11 +299,11 @@ fn result_row(r: core.Release, row: Row, action: web.dom.Node) -> web.dom.Node n
         svg(web.icon.CLIPBOARD_DOCUMENT_16, "size-4 shrink-0 fill-pencil")
     }
     let body: Vec<web.dom.Node> = [
-        div("flex min-w-0 flex-col gap-1", [
+        div("flex min-w-0 flex-col gap-1 max-sm:col-span-full", [
             el("div", "truncate text-base font-medium text-ink sm:text-sm", [set("title", r.name)], [txt(web.text.glue([name.title, " "])), say("span", "font-normal text-pencil", name.tags)]),
             div("flex flex-wrap items-center gap-1.5 text-sm text-pencil", chips),
         ]),
-        div("flex items-center gap-4 text-sm text-soft tabular-nums sm:justify-end", [
+        div("flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft tabular-nums sm:justify-end sm:gap-4", [
             el("div", "sm:w-20 sm:text-right", [set("title", "Size")], [txt(match r.size { .Some(size) => web.format.bytes(size.to_f64()), .None => DASH.clone() })]),
             el("div", "flex items-center gap-0.5 data-dead:text-error sm:w-16 sm:justify-end", [
                 set_if(r.seeders == Option.Some(0), "data-dead", ""), set("title", "Seeders: peers that have the whole torrent"),
@@ -305,20 +312,21 @@ fn result_row(r: core.Release, row: Row, action: web.dom.Node) -> web.dom.Node n
             copies,
         ]),
     ]
-    let classes = "grid w-full min-w-0 grid-cols-1 items-center gap-x-6 gap-y-1.5 rounded-lg px-3 py-2.5 text-left hover:bg-white/5 data-selected:bg-white/8 sm:grid-cols-[minmax(0,1fr)_auto]"
+    let classes = "grid w-full min-w-0 items-center rounded-lg text-left max-sm:col-span-full max-sm:row-span-full max-sm:grid-cols-subgrid max-sm:grid-rows-subgrid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-6 sm:px-3 sm:py-2.5"
     let attrs: Vec<web.dom.Attr> = []
     if row.listed {
-        attrs.push(set_if(row.selected, "data-selected", ""))
         attrs.push(set_if(row.selected, "aria-current", "true"))
-        attrs.push(on("pointermove", .Torrents(.Point { id: id.clone() })))
         if row.tv { attrs.push(on("focus", .Torrents(.Point { id: id.clone() }))) }
     }
     let main = if playable { link(row.href, classes, attrs, body) } else {
         attrs.push(set("aria-label", web.text.glue(["Copy the command that downloads ", r.name])))
         attrs.push(set("title", web.text.glue(["Not a video. Copy \"", get_command(r), "\" to download it from a terminal."])))
-        press(classes, if row.listed { .Torrents(.Copy { id }) } else { .Idle }, attrs, body)
+        press(classes, if row.listed { .Torrents(.Copy { id: id.clone() }) } else { .Idle }, attrs, body)
     }
-    box("li", "flex scroll-my-24 items-center gap-1", [main, action])
+    el("li", "grid scroll-my-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl hover:bg-white/5 data-selected:bg-white/8 max-sm:grid-rows-[auto_auto] max-sm:bg-raised max-sm:px-3 max-sm:pt-3 max-sm:pb-1 sm:flex", [
+        set_if(row.selected, "data-selected", ""),
+        if row.listed { on("pointermove", .Torrents(.Point { id })) } else { web.dom.NO },
+    ], [main, div("shrink-0 empty:hidden max-sm:col-start-2 max-sm:row-start-2", [action])])
 }
 
 /// Rows shown of each kind.
@@ -387,7 +395,7 @@ fn recent_view(a: App) -> web.dom.Node needs { Page } {
             el("section", "flex flex-col gap-1", [set("aria-labelledby", "downloads")], [
                 div("flex items-baseline justify-between", [
                     el("h2", "text-sm font-medium text-pencil", [set("id", "downloads")], [txt("Downloads")]),
-                    if others.len() > SHOWN { link("/downloads", "rounded-sm text-sm text-soft hover:text-ink", [], [txt(web.text.glue(["All ", web.text.whole(a.jobs.all.len())]))]) } else { none() },
+                    if others.len() > SHOWN { link(if administrator() { "/transfers" } else { "/library" }, "rounded-sm text-sm text-soft hover:text-ink", [], [txt("View all")]) } else { none() },
                 ]),
                 el("ul", "-mx-3", [set("role", "list")], downloads),
             ])

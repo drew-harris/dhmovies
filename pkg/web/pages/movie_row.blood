@@ -69,6 +69,18 @@ fn movie_source(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest]) 
     let p = a.library
     let id = movie_id(r)
     let facts: Vec<web.dom.Node> = []
+    if a.job(r.id) is .Some(job) {
+        facts.push(say("dt", "text-pencil", "Transfer"))
+        facts.push(say("dd", "min-w-0 wrap-anywhere", job_facts(job)))
+        if job.status is .Error { error } {
+            facts.push(say("dt", "text-pencil", "Transfer error"))
+            facts.push(say("dd", "min-w-0 wrap-anywhere text-error", error.message))
+        }
+    }
+    if !r.error.is_empty() {
+        facts.push(say("dt", "text-pencil", "Jellyfin error"))
+        facts.push(say("dd", "min-w-0 wrap-anywhere text-error", r.error))
+    }
     for (label, value) in [("Torrent", r.release.clone()), ("Video", r.name.clone()), ("File index", "${r.file}"), ("Size", web.format.bytes(r.size.to_f64())), ("Job ID", r.id.clone())] {
         if value.is_empty() { continue }
         facts.push(say("dt", "text-pencil", label))
@@ -107,15 +119,54 @@ fn movie_source(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest]) 
     div("col-span-full flex min-w-0 flex-col gap-3 rounded-lg bg-raised p-4 text-sm", kids)
 }
 
-fn movie_progress(r: web.api.MediaRequest) -> str {
-    let stage = match r.stage {
-        "requested" => "Requested", "downloading" => "Downloading", "verified" => "Verified",
-        "organizing" => "Organizing", "hardlinked" => "Linked", "scanning" => "Scanning in Jellyfin",
-        "available" => "Available in Jellyfin", "failed" => "Import failed", _ => r.stage.clone(),
+fn movie_job(a: App, r: web.api.MediaRequest) -> Option<core.Job> {
+    if r.stage == "requested" || r.stage == "downloading" { a.job(r.id) } else { .None }
+}
+
+fn transfer_failed(job: Option<core.Job>) -> bool {
+    if job is .Some(j) && j.status is .Error { .. } { return true }
+    false
+}
+
+const TV_OFF: str = "24l|M2 2l20 20|M7 4h13a2 2 0 0 1 2 2v9a2 2 0 0 1-.7 1.5M17 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 .7-1.5M12 17v4m-5 0h10"
+
+fn jellyfin_badge(stage: str) -> web.dom.Node needs { Page } {
+    let (label, description, color, icon) = match stage {
+        "available" => ("Ready in Jellyfin", "Ready in Jellyfin", "text-action", svg(web.icon.CHECK_16, "size-4")),
+        "adding" => ("Adding to Jellyfin…", "Adding to Jellyfin", "text-soft", spinner("size-4")),
+        _ => ("Jellyfin", "Jellyfin unavailable", "text-error", svg(TV_OFF, "size-5")),
     }
-    let progress = if r.verified < r.size { " · ${web.format.bytes(r.verified.to_f64())} of ${web.format.bytes(r.size.to_f64())}" } else { "" }
-    let error = if r.error.is_empty() { "" } else { " · ${r.error}" }
-    "$stage$progress$error"
+    el("span", "inline-flex self-start items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium $color", [
+        set("data-jellyfin", stage), set("role", "img"), set("aria-label", description), set("title", description),
+    ], [icon, txt(label)])
+}
+
+fn movie_progress(r: web.api.MediaRequest, job: Option<core.Job>) -> web.dom.Node needs { Page } {
+    if r.intent == "stream" { return say("p", "text-sm text-soft", "Temporary stream") }
+    if r.stage == "available" { return jellyfin_badge("available") }
+    if transfer_failed(job) || !r.error.is_empty() || r.stage == "failed" {
+        return div("flex flex-wrap items-center gap-2", [
+            jellyfin_badge("failed"),
+            say("p", "text-sm text-error", if transfer_failed(job) { "Download failed" } else { "Couldn’t add to Jellyfin" }),
+        ])
+    }
+    if r.stage == "requested" { return say("p", "text-sm text-soft", "Getting started…") }
+    if r.stage != "downloading" { return jellyfin_badge("adding") }
+    // Transfer speed belongs to the job. A pack's progress can differ from this file's.
+    let fraction = if r.size > 0 { r.verified.to_f64() / r.size.to_f64() } else { 0.0 }
+    let state = "Downloading To Jellyfin"
+    let speed = ""
+    if job is .Some(j) {
+        if j.status is .Paused { state = "Paused" }
+        if j.status is .Downloading && j.progress.down_rate > 0 {
+            speed = " · ${web.format.rate(j.progress.down_rate.to_f64())}"
+            if j.progress.eta is .Some(eta) { speed = "$speed · ${web.format.span(eta.to_f64())} left" }
+        }
+    }
+    div("flex flex-col gap-2 pt-1", [
+        meter(fraction, "Downloaded", state == "Paused"),
+        say("p", "text-sm text-soft tabular-nums", "$state · ${web.format.percent(fraction)}$speed"),
+    ])
 }
 
 fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], compact: bool) -> web.dom.Node needs { Page } {
@@ -132,27 +183,34 @@ fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], com
     let actions: Vec<web.dom.Node> = [
         link(web.route.watch(r.id, .Some(r.file)), button_class(if compact { .Secondary } else { .Primary }, .Medium), [], [txt("Watch")]),
     ]
-    if compact {
-        if r.size > 0 && r.verified == r.size {
-            let file = web.release.file_name(r.name)
-            actions.push(el("a", button_class(.Quiet, .Medium), [set("href", "/$key/${web.text.encoded(file)}"), set("download", file)], [txt("Save to this device")]))
-        }
-    } else {
+    if !compact {
         if r.stage == "available" && !r.url.is_empty() {
             actions.push(el("a", button_class(.Secondary, .Medium), [set("href", r.url), set("rel", "noreferrer")], [txt("Open in Jellyfin")]))
         }
-        if r.intent == "stream" { actions.push(library_button(r, "Download", .Download, p.busy)) }
-        if !r.error.is_empty() || r.stage == "scanning" { actions.push(library_button(r, "Retry", .Retry, p.busy)) }
-        actions.push(library_button(r, if r.verified < r.size { "Cancel" } else { "Remove" }, .Remove, p.busy))
+        if r.intent == "stream" {
+            actions.push(press(button_class(.Secondary, .Medium), .Library(.Open {
+                target: .Reference(r.id.clone()), release: movie_title(r), file: .Some(r.file),
+            }), [set("aria-haspopup", "dialog"), disabled(p.busy)], [txt("Add to Library")]))
+        }
+        if !r.error.is_empty() || r.stage == "failed" || r.stage == "scanning" { actions.push(library_button(r, "Retry", .Retry, p.busy)) }
     }
     actions.push(press(button_class(.Quiet, .Medium), .Library(.Source(key.clone())), [set("aria-expanded", word(expanded))], [txt("Source")]))
+    if r.size > 0 && r.verified == r.size {
+        let file = web.release.file_name(r.name)
+        actions.push(el("a", button_class(.Quiet, .Medium), [set("href", "/$key/${web.text.encoded(file)}"), set("download", file)], [txt("Save to device")]))
+    }
+    if !compact {
+        actions.push(press(button_class(.Quiet, .Medium), .Library(.Act { key: key.clone(), action: .Remove }), [disabled(p.busy)], [
+            txt(if r.intent == "stream" { "Remove stream" } else if r.verified < r.size { "Cancel download" } else { "Remove" }),
+        ]))
+    }
     let padding = if compact { "" } else { "py-5" }
     el(if compact { "article" } else { "li" }, "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 $padding", [set("data-file", key)], [
         if id.is_empty() { div("sm:row-span-2", [cover]) } else { link(href, "block self-start rounded-lg sm:row-span-2", [set("aria-label", title)], [cover]) },
         div("flex min-w-0 flex-col gap-1 wrap-anywhere", [
             if id.is_empty() { say("span", label, title) } else { link(href, "$label hover:text-action", [], [txt(title)]) },
             say("span", "text-sm text-soft tabular-nums", if duplicate { "$edition · ${movie_copy(r)}" } else { edition }),
-            if compact { none() } else { say("span", if r.error.is_empty() { "text-sm text-soft tabular-nums" } else { "text-sm text-error" }, movie_progress(r)) },
+            if compact { none() } else { movie_progress(r, movie_job(a, r)) },
         ]),
         div("col-span-full flex min-w-0 flex-wrap items-center gap-2 sm:col-start-2", actions),
         if expanded { movie_source(a, r, ready) } else { none() },

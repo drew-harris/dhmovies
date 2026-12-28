@@ -145,6 +145,11 @@ pub fn Devices.login(d: Devices, provider: Accounts, username: str, password: st
     token
 }
 
+pub fn Devices.welcomed(d: Devices, who: SignedIn) -> bool needs { std.sys.Fs } fails { core.Error } {
+    let seen = d.rows("SELECT 1 FROM audit_log WHERE event='welcome-dismissed' AND user_id=?1 LIMIT 1", [val(who.user.id)])?
+    !seen.rows.is_empty()
+}
+
 pub fn Devices.sessions(d: Devices, who: SignedIn) -> Vec<auth.Session> needs { std.sys.Fs, std.sys.Clock } fails { core.Error } {
     let rows = d.rows("SELECT id,created,expires FROM sessions WHERE user_id=?1 AND expires>?2 ORDER BY created DESC", [val(who.user.id),.Int(daemon.log.now())])?
     let out: Vec<auth.Session> = []
