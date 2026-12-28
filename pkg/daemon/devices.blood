@@ -134,7 +134,7 @@ struct Offer {
 struct Grant { id: core.TorrentId, index: u32, path: str }
 
 struct State {
-    watching: Vec<(str,bool)> = []
+    watching: Vec<(str,MediaKind)> = []
     paired: Vec<Paired>
     offer: Option<Offer> = .None
     grants: Map<Key, Grant>

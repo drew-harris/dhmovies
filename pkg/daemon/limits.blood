@@ -9,9 +9,9 @@ pub struct Limits {
     pub per_user: u64 = 2
     pub bandwidth: u64 = 0
     pub upload: u64 = 0
-    pub streams: u64 = 6
-    pub user_streams: u64 = 2
-    pub conversions: u64 = 2
+    pub streams: u64 = 64
+    pub user_streams: u64 = 16
+    pub conversions: u64 = 8
     pub jellyfin_video: bool = false
     pub magnets: bool = false
     pub downloads_allowed: bool = true
@@ -33,9 +33,9 @@ fn limits(env: Env) -> Limits fails { core.Error } {
         downloads:number(env,"DOWNLOADS",3,100,1)?,
         per_user:number(env,"USER_DOWNLOADS",2,100,1)?,
         bandwidth:number(env,"DOWNLOAD_BPS",0,2147483647)?,
-        streams:number(env,"STREAMS",6,1000,1)?,
-        user_streams:number(env,"USER_STREAMS",2,1000,1)?,
-        conversions:number(env,"CONVERSIONS",2,100)?,
+        streams:number(env,"STREAMS",64,1000,1)?,
+        user_streams:number(env,"USER_STREAMS",16,1000,1)?,
+        conversions:number(env,"CONVERSIONS",8,100)?,
         jellyfin_video:number(env,"JELLYFIN_VIDEO_TRANSCODING",0,1)? == 1,
         magnets:number(env,"MAGNETS",0,1)? == 1,
         downloads_allowed:number(env,"ALLOW_DOWNLOADS",1,1)? == 1,

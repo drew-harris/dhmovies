@@ -1,27 +1,36 @@
 namespace daemon.devices
 
+@derive(Copy, Eq, Show)
+pub enum MediaKind { Direct, Video, Auxiliary }
+
 /// Count long-running HTTP responses until they drain or the socket closes.
 /// Internal ffmpeg readers share the originating request's slot.
-pub fn Devices.acquire_slot(d: Devices, slot: (str,bool)) -> bool {
+pub fn Devices.acquire_slot(d: Devices, slot: (str,MediaKind)) -> bool {
     d.state.with { mut s =>
         let own: u64 = 0
         let converting: u64 = 0
+        let auxiliary: u64 = 0
         for w in s.watching {
+            if w.1 == .Auxiliary { auxiliary += 1; continue }
             if w.0 == slot.0 { own += 1 }
-            if w.1 { converting += 1 }
+            if w.1 == .Video { converting += 1 }
         }
-        if own >= d.limits.user_streams || s.watching.len() >= d.limits.streams { return false }
-        if slot.1 && converting >= d.limits.conversions { return false }
+        if slot.1 == .Auxiliary {
+            if auxiliary >= d.limits.conversions { return false }
+        } else {
+            if own >= d.limits.user_streams || s.watching.len() - auxiliary >= d.limits.streams { return false }
+            if slot.1 == .Video && converting >= d.limits.conversions { return false }
+        }
         s.watching.push(slot.clone())
         true
     }
 }
 
-pub fn Devices.release_slot(d: Devices, slot: (str,bool)) {
+pub fn Devices.release_slot(d: Devices, slot: (str,MediaKind)) {
     d.state.with { mut s => s.finished(slot) }
 }
 
-fn State.finished(mut s: State, slot: (str,bool)) {
+fn State.finished(mut s: State, slot: (str,MediaKind)) {
     for i in 0..s.watching.len() {
         if s.watching[i] != slot { continue }
         s.watching.remove(i) ?? return
@@ -71,15 +80,18 @@ pub fn Devices.usage(d: Devices, who: SignedIn, ctx: daemon.Ctx) -> str needs { 
             usage.quota = (r.vals[0].as_i64() ?? fail inaccessible()).to_u64()
             usage.downloads = r.vals[1].as_i64() == .Some(1)
         }
-        for w in watching { if w.0 == id { usage.streams += 1 } }
+        for w in watching { if w.0 == id && w.1 != .Auxiliary { usage.streams += 1 } }
         if !who.user.admin() { return core.json.encode(usage) }
         users.push(usage)
     }
     if !who.user.admin() { fail denied() }
     let space = daemon.Disk.space("/data") ?? fail inaccessible()
     let out = Resources { limits:d.limits.clone(), users, free:space.free, total:space.total,
-        reserve:std.num.max<u64>(daemon.reserve(space.total),d.limits.reserve), streams:watching.len() }
-    for w in watching { if w.1 { out.converting += 1 } }
+        reserve:std.num.max<u64>(daemon.reserve(space.total),d.limits.reserve), streams:0 }
+    for w in watching {
+        if w.1 != .Auxiliary { out.streams += 1 }
+        if w.1 == .Video { out.converting += 1 }
+    }
     for job in ctx.jobs([])? {
         out.rate += job.progress.down_rate
         if job.status.is_stopped() { continue }

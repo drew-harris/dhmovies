@@ -49,7 +49,7 @@ pub struct Connection {
     session_hash: Option<str> = .None
     viewer: Option<daemon.devices.SignedIn> = .None
     reading: Option<(core.TorrentId, u32)> = .None
-    slot: Option<(str,bool)> = .None
+    slot: Option<(str,daemon.devices.MediaKind)> = .None
     subscriptions: Vec<core.TorrentId> = []
     recheck: i64 = 0
     /// When the whole of the next request must be there.

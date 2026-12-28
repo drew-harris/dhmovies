@@ -327,7 +327,7 @@ def accounts(stack, browser):
         assert m["enabled"] and m["stage"] == "ready" and m["role"] == "user"
         policy = stack.jf.request("/Users/" + m["remote"], token=stack.key)["Policy"]
         assert not policy["EnableAllFolders"] and not policy["EnableContentDeletion"]
-        assert not policy["EnableVideoPlaybackTranscoding"] and policy["MaxActiveSessions"] == 2
+        assert not policy["EnableVideoPlaybackTranscoding"] and policy["MaxActiveSessions"] == 16
         assert set(policy["EnabledFolders"]) == {m["movies"], m["tv"]}
         for sub in ("movies", "tv"):
             assert (stack.data / "data/libraries" / m["id"] / sub).is_dir()
@@ -728,7 +728,7 @@ def resources(stack, browser, bob):
         os.environ.update({f"DREWH_{k}":str(v) for k,v in env.items()})
         stack.compose("up", "--no-build", "--wait", "movies")
         stack.address = stack.compose("port", "movies", "47919", capture=True)
-    configure(RESERVE_BYTES=9007199254740991)
+    configure(RESERVE_BYTES=9007199254740991, USER_STREAMS=2)
     add(refs[0], 507)
     configure(RESERVE_BYTES=10737418240, MAX_BYTES=10)
     add(refs[0], 413)

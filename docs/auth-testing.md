@@ -201,8 +201,8 @@ environment file. Byte values are integers. Changes take effect on recreation.
 | `DREWH_DOWNLOADS` / `DREWH_USER_DOWNLOADS` | 3 / 2 | Concurrent jobs; a shared job uses a single slot |
 | `DREWH_DOWNLOAD_BPS` | 0 | Aggregate peer bytes per second; zero is unlimited |
 | `DREWH_UPLOAD_BPS` | 0 | Zero disables piece uploads. A positive value allows sharing downloaded pieces with up to four peers at this aggregate bytes-per-second limit. |
-| `DREWH_STREAMS` / `DREWH_USER_STREAMS` | 6 / 2 | Simultaneous web media responses globally and per user |
-| `DREWH_CONVERSIONS` | 2 | Concurrent web conversions, including thumbnails and subtitles |
+| `DREWH_STREAMS` / `DREWH_USER_STREAMS` | 64 / 16 | Simultaneous web playback responses globally and per user |
+| `DREWH_CONVERSIONS` | 8 | Separate limits of this size for video conversions and for thumbnail/subtitle requests combined. Only video counts toward playback limits. |
 | `DREWH_JELLYFIN_VIDEO_TRANSCODING` | 0 | 0 assigns video conversion to Movies; 1 assigns it to Jellyfin |
 | `DREWH_ALLOW_DOWNLOADS` | 1 | Default member permission for persistent requests |
 | `DREWH_MAGNETS` | 0 | 1 permits `magnet:?xt=urn:btih:` followed by a 40-character hex hash |

@@ -141,13 +141,17 @@ fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bo
     } else { c.reading = route(path) }
     if c.reading is .Some(file) {
         if !ctx.devices.can_read(who, file.0, file.1) { return c.empty(ctx, "404 Not Found", "", false)? }
-        let converting = path == "/api/stream" || path == "/api/subtitles" || path == "/api/thumbnail"
+        let auxiliary = path == "/api/subtitles" || path == "/api/thumbnail"
         if path == "/api/stream" && ctx.devices.limits.jellyfin_video {
             return c.auth_error(ctx,r,"429 Too Many Requests","Video conversion is assigned to Jellyfin. Use direct play or open in Jellyfin.")?
         }
-        if converting || !path.starts_with("/api/") {
-            let slot = (who.user.id.clone(),converting)
-            if !ctx.devices.acquire_slot(slot) { return c.auth_error(ctx,r,"429 Too Many Requests","Playback capacity reached. Try direct play or retry later.")? }
+        if auxiliary || path == "/api/stream" || !path.starts_with("/api/") {
+            let kind: daemon.devices.MediaKind = if auxiliary { .Auxiliary } else if path == "/api/stream" { .Video } else { .Direct }
+            let slot = (who.user.id.clone(),kind)
+            if !ctx.devices.acquire_slot(slot) {
+                let message = if auxiliary { "Thumbnail and subtitle requests are busy. Retry later." } else { "Playback capacity reached. Try direct play or retry later." }
+                return c.auth_error(ctx,r,"429 Too Many Requests",message)?
+            }
             c.slot = .Some(slot)
         }
     }

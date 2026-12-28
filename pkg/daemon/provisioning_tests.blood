@@ -4,15 +4,20 @@ test "web playback obeys per-account, server and conversion limits and releases 
     provide { std.sys.Host, host.NetworkCalls } {
         let dir = std.r#test.TempDir.with_prefix("streams")?
         defer dir.close()?
-        let d = Devices.open(daemon.Db.connect("${dir.path()}/state.db")?, daemon.Exposure {})?
+        let db = daemon.Db.connect("${dir.path()}/state.db")?
+        let d = Devices.on(daemon.Conn.own(db)?, db, daemon.Exposure {}, daemon.Limits { streams:6, user_streams:2, conversions:2 })?
         defer d.close()
-        for user in ["one","two"] { assert d.acquire_slot((user.clone(),true)) }
-        assert !d.acquire_slot(("three",true))
-        assert d.acquire_slot(("one",false)) && !d.acquire_slot(("one",false))
-        for user in ["three","four","five"] { assert d.acquire_slot((user.clone(),false)) }
-        assert !d.acquire_slot(("six",false))
-        d.release_slot(("one",true))
-        assert d.acquire_slot(("six",true))
+        assert d.acquire_slot(("one",.Auxiliary)) && d.acquire_slot(("one",.Auxiliary))
+        assert !d.acquire_slot(("two",.Auxiliary))
+        for user in ["one","two"] { assert d.acquire_slot((user.clone(),.Video)) }
+        assert !d.acquire_slot(("three",.Video))
+        assert d.acquire_slot(("one",.Direct)) && !d.acquire_slot(("one",.Direct))
+        for user in ["three","four","five"] { assert d.acquire_slot((user.clone(),.Direct)) }
+        assert !d.acquire_slot(("six",.Direct))
+        d.release_slot(("one",.Video))
+        assert d.acquire_slot(("six",.Video))
+        d.release_slot(("one",.Auxiliary))
+        assert d.acquire_slot(("two",.Auxiliary))
     }
 }
 
