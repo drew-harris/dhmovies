@@ -669,15 +669,15 @@ test "a torrent added again from resume data has no download limit" {
 }
 
 test "nothing is uploaded to a peer that needs it" {
-    check_sharing(0)?
+    provide { std.sys.Host } { check_sharing(0)? }
 }
 
 test "a positive upload limit allows a peer to receive pieces" {
-    check_sharing(1048576)?
+    provide { std.sys.Host } { check_sharing(1048576)? }
 }
 
-fn check_sharing(upload: u64) fails { std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
+fn check_sharing(upload: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
         housed({ root =>
             let f = fixture("$root/seed", "off", [("a.bin", 60_000), ("b.bin", 40_000)], .V1)
             started("$root/state", [], { mut k =>
