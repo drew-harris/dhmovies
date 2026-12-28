@@ -102,6 +102,7 @@ services:
     environment:
       DREWH_PROXY_SECRET_FILE: /run/secrets/movies-proxy
       DREWH_DISABLE_SSDP: "1"
+      DREWH_UPLOAD_BPS: "${DREWH_UPLOAD_BPS:-0}"
       DREWH_RESERVE_BYTES: "${DREWH_RESERVE_BYTES:-10737418240}"
       JELLYFIN_API_KEY_FILE: /run/jellyfin-key
     volumes:

@@ -8,6 +8,7 @@ pub struct Limits {
     pub downloads: u64 = 3
     pub per_user: u64 = 2
     pub bandwidth: u64 = 0
+    pub upload: u64 = 0
     pub streams: u64 = 6
     pub user_streams: u64 = 2
     pub conversions: u64 = 2

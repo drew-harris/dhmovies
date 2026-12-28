@@ -154,7 +154,10 @@ test "public sessions use every way to find peers, and bound and local ones do n
     let local = settings_for(.Loopback { peers: [] }, 6881, .None)
     assert local.listen_interfaces == "127.0.0.1:6881"
     assert !local.enable_dht && !local.enable_lsd && !local.enable_upnp && !local.enable_natpmp
-    // Nothing is uploaded, wherever the peers are.
+    assert public.max_queued_disk_bytes == 134217728
+    let sharing = settings_for(.Public, 6881, .None, 1048576)
+    assert sharing.unchoke_slots_limit == 4 && sharing.upload_rate_limit == 1048576
+    // By default nothing is uploaded, wherever the peers are.
     for s in [public, bound, local] { assert s.choking_algorithm == btorrent.ChokingAlgorithm.FixedSlots && s.unchoke_slots_limit == 0 && s.allowed_fast_set_size == 0 }
 }
 

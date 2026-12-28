@@ -283,6 +283,14 @@ Compose `.env` automatically. Keep credentials out of the rendered YAML.
 | `MOVIES_PROXY_SECRET` | Name of the external Swarm secret, default `dhmovies-proxy-v1`. Keep the same name for updates. |
 | `MOVIES_DIGEST` | `sha256:` plus the 64 hex digits published for the tested `ghcr.io/drew-harris/dhmovies` image |
 | `CADDY_REPLICAS` | `0` for bootstrap, `1` at cutover and for every normal update |
+| `DREWH_UPLOAD_BPS` | Leave at `0` to disable piece uploads. A positive value such as `1048576` allows up to four peers to receive pieces at a combined 1 MiB/s. This applies to all users and torrents. |
+
+For slow transfers, compare the connected seeds and verified bytes over time
+with `torrential --json status` inside the Movies container. Check `iostat
+-dxmy 2` and `/proc/pressure/io` during the same interval. The torrent writer
+normally queues up to 4 MiB. After a write stalls for 500 ms, it can queue up
+to 128 MiB until the disk catches up. A slow flush by itself does not prove
+that a torrent write reached that threshold.
 
 Use the [Swarm deployment script](../scripts/deploy_swarm.sh) for the first install and manual updates. It shares a lock with Shepherd.
 
