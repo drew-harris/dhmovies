@@ -669,46 +669,47 @@ test "a torrent added again from resume data has no download limit" {
 }
 
 test "nothing is uploaded to a peer that needs it" {
-    provide { std.sys.Host } { check_sharing(0)? }
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
+        check_sharing(0)?
+    }
 }
 
 test "a positive upload limit allows a peer to receive pieces" {
-    provide { std.sys.Host } { check_sharing(1048576)? }
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
+        check_sharing(1048576)?
+    }
 }
 
-fn check_sharing(upload: u64) needs { std.sys.Host } fails { std.sys.IoError } {
-    provide { std.os.Libc, std.tasks.PoolTasks, btorrent.device.System, host.NetworkCalls } {
-        housed({ root =>
-            let f = fixture("$root/seed", "off", [("a.bin", 60_000), ("b.bin", 40_000)], .V1)
-            started("$root/state", [], { mut k =>
-                // The engine has the files, and a peer without any piece connects to it.
-                k.does(.Add(f.order(f.dir, [true, true])))
-                let _ = k.until({ e => is_finished(e) })
-                let port = std.text.from_utf8_lossy(bytes_at("$root/state/listen.port"))
-                folder("$root/other")
-                let peer: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.localhost((core.text.parse_u32(core.text.trim(port)) ?? 0).to_u16())]
-                started("$root/other", peer, { mut other =>
-                    other.does(.Add(f.order("$root/dl", [true, true])))
-                    let end = std.sys.Clock.now() + (if upload == 0 { 2 } else { 15 }) * SECOND
-                    let met = false
-                    while std.sys.Clock.now() < end {
-                        let _ = k.idle(SECOND / 20)
-                        let _ = other.idle(SECOND / 20)
-                        if (try other.status(f.id)) is .Ok(s) && s.seeds == 1 { met = true }
-                        if upload > 0 && other.has(f.id) > 0 { break }
-                    }
-                    if upload == 0 {
-                        expect(met)
-                        expect(other.has(f.id) == 0)
-                        expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload == 0)
-                    } else {
-                        expect(other.has(f.id) > 0)
-                        expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload > 0)
-                    }
-                })
-            }, upload)
-        })?
-    }
+fn check_sharing(upload: u64) needs { Running, std.sys.Env } fails { std.sys.IoError } {
+    housed({ root =>
+        let f = fixture("$root/seed", "off", [("a.bin", 60_000), ("b.bin", 40_000)], .V1)
+        started("$root/state", [], { mut k =>
+            k.does(.Add(f.order(f.dir, [true, true])))
+            let _ = k.until({ e => is_finished(e) })
+            let port = std.text.from_utf8_lossy(bytes_at("$root/state/listen.port"))
+            folder("$root/other")
+            let peer: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.localhost((core.text.parse_u32(core.text.trim(port)) ?? 0).to_u16())]
+            started("$root/other", peer, { mut other =>
+                other.does(.Add(f.order("$root/dl", [true, true])))
+                let end = std.sys.Clock.now() + (if upload == 0 { 2 } else { 15 }) * SECOND
+                let met = false
+                while std.sys.Clock.now() < end {
+                    let _ = k.idle(SECOND / 20)
+                    let _ = other.idle(SECOND / 20)
+                    if (try other.status(f.id)) is .Ok(s) && s.seeds == 1 { met = true }
+                    if upload > 0 && other.has(f.id) > 0 { break }
+                }
+                if upload == 0 {
+                    expect(met)
+                    expect(other.has(f.id) == 0)
+                    expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload == 0)
+                } else {
+                    expect(other.has(f.id) > 0)
+                    expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload > 0)
+                }
+            })
+        }, upload)
+    })?
 }
 
 test "a wanted range arrives, and written pieces are counted" {
