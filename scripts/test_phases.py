@@ -424,30 +424,37 @@ def movie_rows(stack, browser, alice, bob, one, extra):
     page.goto("/title/tt9999902?sources=tt9999902")
     origin = page.url
     add = page.get_by_role("button", name="Add to Library", exact=True)
-    add.click()
-    dialog = page.get_by_role("dialog", name="Add to Library")
-    expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text("Automatic source selection")
-    assert page.url == origin and page.evaluate("!!document.querySelector('dialog:modal')")
-    page.keyboard.press("Escape")
-    expect(dialog).to_be_hidden()
-    expect(add).to_be_focused()
+    # Fail automatic selection so the user can retry with a specific release.
+    def check_adding(route):
+        pending = page.locator('button[aria-busy="true"]').filter(has_text="Adding…")
+        expect(pending).to_be_disabled()
+        expect(pending.get_by_role("status", name="Loading")).to_be_visible()
+        expect(page.locator("#status")).to_have_count(0)
+        route.fulfill(
+            content_type="application/x-ndjson",
+            body='{"type":"failed","error":{"code":"none","message":"No sources available."},"tried":[]}\n',
+        )
+
+    page.route("**/api/title/play", check_adding, times=1)
+    with page.expect_request("**/api/title/play") as automatic:
+        add.click()
+    assert automatic.value.post_data_json == {"video": "tt9999902", "intent": "library"}
+    expect(page.locator("#request")).to_have_count(0)
+    expect(page.locator("#status")).to_have_text("No sources available.")
+    expect(add).to_be_enabled()
     expect(page.get_by_role("button", name="Bookmark", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Add to Library from this source").first.click(timeout=15000)
-    assert page.url == origin
-    expect(page.locator("#selection")).to_contain_text("Orchard Test (2025)")
-    expect(page.locator("#selection")).not_to_contain_text("Automatic source selection")
     with page.expect_request("**/api/title/play") as request:
-        page.click("#keep")
+        page.get_by_role("button", name="Add to Library from this source").first.click(timeout=15000)
     assert request.value.post_data_json["source"]
-    expect(page.locator("#request")).to_be_hidden(timeout=30000)
+    assert request.value.post_data_json["intent"] == "library"
+    expect(page.locator("#request")).to_have_count(0)
     assert page.url == origin
-    expect(page.get_by_role("link", name="✓ In Library")).to_be_visible()
+    expect(page.get_by_role("link", name="✓ In Library")).to_be_visible(timeout=30000)
     for path in ("/library", "/downloads"):
         page.goto(path)
         poster = page.locator('[data-file] img')
         expect(poster).to_be_visible()
-        page.wait_for_function("document.querySelector('[data-file] img')?.naturalWidth === 1")
+        expect(poster).to_have_js_property("naturalWidth", 1)
         expect(page.get_by_text("Orchard Test (2025)", exact=True).first).to_be_visible()
     page.close()
     played = stack.call("/api/title/play", {"video":"tt9999902", "intent":"both"}, bob)
@@ -534,9 +541,8 @@ def download(stack, browser, passwords, phase):
     stream.context.add_cookies([{"name": key, "value": value, "url": "http://" + stack.address}])
     stream.goto("/library")
     stream.locator("main summary").click()
-    stream.get_by_role("button", name="Add to Library").click()
     with stream.expect_request("**/api/play") as promotion:
-        stream.click("#keep")
+        stream.get_by_role("button", name="Add to Library").click()
     assert promotion.value.post_data_json == {"ref": job, "file": one["file"], "intent": "library"}
     expect(stream.locator("#request")).to_have_count(0)
     expect(stream.locator("#library li")).to_have_count(1)

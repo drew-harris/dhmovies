@@ -4,11 +4,14 @@ namespace web
 @derive(Copy)
 pub enum LibraryAction { Retry, Replace, Remove }
 
+@derive(Eq)
+pub struct MovieAdd { target: web.route.Download, file: Option<u32> = .None }
+
 pub enum LibraryMsg {
     Season { title: str, season: u32 }, Preview, SeasonTimeout, ConfirmSeason, RetrySeason, AddedSeason, StopSeason { title: str, season: u32 },
     Poll, Listed,
     Source(str), Matcher, Search, Found, Match(Option<str>),
-    Open { target: web.route.Download, release: str, file: Option<u32> },
+    Add(MovieAdd),
     Show, Cancel, Backdrop, ClearNotice,
     Request { watch: bool },
     Act { key: str, action: LibraryAction },
@@ -25,11 +28,11 @@ pub struct LibraryPage {
     submitted: bool = false
     target: Option<web.route.Download> = .None
     release: str = ""
-    file: Option<u32> = .None
     rows: Vec<web.api.MediaRequest> = []
     copies: Table<bool> = Table {}
     loaded: bool = false
     busy: bool = false
+    adding: Option<MovieAdd> = .None
     problem: str = ""
     notice: str = ""
     notice_timer: Option<Timer> = .None
@@ -101,27 +104,26 @@ fn App.library_close(mut a: App) needs { Page } {
     if a.route is .Library { request: .Some(_), .. } { navigate(mut a, "/library", true) }
 }
 
-fn App.library_request(mut a: App, watch: bool) needs { Page } {
-    if a.library.target is .Some(target) {
-        let w = web.wire.Writer.new()
-        let title = target is .Video { .. }
-        match target {
-            .Video { id, source } => {
-                w.text("video", id)
-                if source is .Some(pinned) { w.text("source", pinned) }
-            }
-            .Reference(id) => {
-                w.text("ref", id)
-                if a.library.file is .Some(index) { w.count("file", index) }
-            }
+fn App.library_request(mut a: App, target: web.route.Download, file: Option<u32>, watch: bool) needs { Page } {
+    if a.library.busy { return }
+    let w = web.wire.Writer.new()
+    let title = target is .Video { .. }
+    match target {
+        .Video { id, source } => {
+            w.text("video", id)
+            if source is .Some(pinned) { w.text("source", pinned) }
         }
-        w.text("intent", if watch { "both" } else { "library" })
-        a.library_begin()
-        let _ = a.net.send(mut a.slots, web.net.Ask {
-            path: if title { "/api/title/play" } else { "/api/play" },
-            body: w.done(), want: if title { .Lines } else { .Whole }, scope: a.scope,
-        }, .Library(.Played { visit: a.scope, watch, title }))
+        .Reference(id) => {
+            w.text("ref", id)
+            if file is .Some(index) { w.count("file", index) }
+        }
     }
+    w.text("intent", if watch { "both" } else { "library" })
+    a.library_begin()
+    let _ = a.net.send(mut a.slots, web.net.Ask {
+        path: if title { "/api/title/play" } else { "/api/play" },
+        body: w.done(), want: if title { .Lines } else { .Whole }, scope: a.scope,
+    }, .Library(.Played { visit: a.scope, watch, title }))
 }
 
 fn library_key(r: web.api.MediaRequest) -> str {
@@ -159,7 +161,8 @@ fn App.library_act(mut a: App, key: str, action: LibraryAction, ev: web.js.Val) 
 
 fn App.library_played(mut a: App, play: web.api.PlayInfo, watch: bool) needs { Page } {
     a.library.busy = false
-    a.library_close()
+    a.library.adding = .None
+    if a.library.target.is_some() { a.library_close() }
     if watch { navigate(mut a, web.route.watch(play.id, .Some(play.video.index)), false); return }
     a.library.notice = "Added to Library"
     a.clear(a.library.notice_timer)
@@ -254,13 +257,10 @@ fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.
             let _ = a.ask_on("/api/season/cancel",season_body(title,season,""),.Library(.Changed { visit: a.scope }))
         }
         .ClearNotice => { a.library.notice = ""; a.library.notice_timer = .None },
-        .Open { target, release, file } => {
-            a.library.target = .Some(target.clone())
-            a.library.release = release.clone()
-            a.library.file = file
-            a.library.problem = ""
-            a.library.notice = ""
-        }
+        .Add(add) => if !a.library.busy {
+            a.library.adding = .Some(add.clone())
+            a.library_request(add.target, add.file, false)
+        },
         .Show => {
             let _ = ev.call("showModal", [])
             a.quiet = true
@@ -321,7 +321,7 @@ fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.
                 .Err(e) => a.library.read_error = e.message,
             }
         }
-        .Request { watch } => if !a.library.busy { a.library_request(watch) },
+        .Request { watch } => if a.library.target is .Some(target) { a.library_request(target, .None, watch) },
         .Act { key, action } => if !a.library.busy { a.library_act(key, action, ev) },
         .Played { visit, watch, title } => {
             if visit != a.scope || !a.library.busy { return }
@@ -339,6 +339,7 @@ fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.
                 }
             }
             a.library.busy = false
+            a.library.adding = .None
             a.library_read()
         }
         .Changed { visit } => {
@@ -353,6 +354,16 @@ fn App.library_heard(mut a: App, move m: LibraryMsg, ev: web.js.Val, reply: web.
             a.library_read()
         }
     }
+}
+
+fn add_movie_button(p: LibraryPage, classes: str, move add: MovieAdd, label: str) -> web.dom.Node needs { Page } {
+    let active = p.adding is .Some(current) && current == add
+    press(classes, .Library(.Add(add)), [
+        disabled(p.busy), set_if(active, "aria-busy", "true"), set_if(!label.is_empty(), "aria-label", label),
+    ], [
+        if active { spinner("size-4") } else if classes == ADD_RELEASE { svg(web.icon.PLUS_16, "size-4") } else { none() },
+        txt(if active { "Adding…" } else { "Add to Library" }),
+    ])
 }
 
 fn library_button(r: web.api.MediaRequest, label: str, action: LibraryAction, busy: bool) -> web.dom.Node needs { Page } {
@@ -482,6 +493,6 @@ fn library_view(a: App) -> web.dom.Node needs { Page } {
 
 fn library_status(p: LibraryPage) -> web.dom.Node needs { Page } {
     let error = if !p.problem.is_empty() { p.problem.clone() } else { p.read_error.clone() }
-    let status = if p.busy { "Working…" } else if !error.is_empty() { error.clone() } else { p.notice.clone() }
+    let status = if p.adding.is_some() { "" } else if p.busy { "Working…" } else if !error.is_empty() { error.clone() } else { p.notice.clone() }
     el("p", if p.busy || error.is_empty() { "text-sm text-action" } else { "text-sm text-error" }, [set("role", "status"), set("id", "status")], [txt(status)])
 }

@@ -239,9 +239,9 @@ pub fn details_view(a: App) -> web.dom.Node needs { Page } {
     if !series {
         let kept = a.library.rows.any { r => r.intent != "stream" && movie_id(r) == id }
         play.push(if kept { link("/library", button_class(.Secondary, .Large), [], [txt("✓ In Library")]) }
-            else { press(button_class(.Secondary, .Large), .Library(.Open {
-                target: .Video { id: id.clone(), source: .None }, release: "", file: .None,
-            }), [set("aria-haspopup", "dialog")], [txt("Add to Library")]) })
+            else { add_movie_button(a.library, button_class(.Secondary, .Large), MovieAdd {
+                target: .Video { id: id.clone(), source: .None },
+            }, "") })
     }
     if primary is .Some(p) {
         play.push(cast_button(a, .Page, "page", "Play on TV", web.api.CastStart { video: .Some(p.video.clone()) }))
@@ -298,9 +298,9 @@ fn sources_view(a: App, page: core.TitlePage, series: bool) -> web.dom.Node need
             }
             if !series && web.release.is_video(r) {
                 action = div("flex shrink-0 items-center gap-1", [
-                    press(ADD_RELEASE, .Library(.Open {
-                        target: .Video { id: video.clone(), source: .Some(id.clone()) }, release: r.name.clone(), file: .None,
-                    }), [set("aria-haspopup", "dialog"), set("aria-label", "Add to Library from this source: ${r.name}")], [svg(web.icon.PLUS_16, "size-4"), txt("Add to Library")]),
+                    add_movie_button(a.library, ADD_RELEASE, MovieAdd {
+                        target: .Video { id: video.clone(), source: .Some(id.clone()) },
+                    }, "Add to Library from this source: ${r.name}"),
                     action,
                 ])
             }

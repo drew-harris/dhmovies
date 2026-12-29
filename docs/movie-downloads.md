@@ -88,7 +88,7 @@ Keep temporary streams separate with an Add to Library action.
 ### 3. Update each page without changing control scope
 
 - [x] Pass the video and selected source from the [film page](../pkg/web/pages/title.blood)
-      through the Library confirmation to the existing `/api/title/play`
+      directly to the existing `/api/title/play`
       endpoint as `video`, `source` and `intent`. Keep raw torrent search on
       `/api/play` and preserve server-side source validation.
 - [x] In [Library](../pkg/web/pages/library.blood), render one row per request. Keep

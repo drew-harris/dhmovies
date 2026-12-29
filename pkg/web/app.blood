@@ -439,10 +439,10 @@ fn view(a: App) -> Vec<web.dom.Node> needs { Page } {
     // Try again starts a title's page over.
     let round = if a.route is .Play { .. } { web.text.glue([" ", web.text.whole(a.player.round.to_u64())]) } else { "" }
     let modal = match a.library.target { .Some(target) => library_prompt(a, target), .None => none() }
-    let added = if !a.library.notice.is_empty() && a.route is .Title { .. } | .Torrents { .. } {
+    let added = if a.library.target.is_none() && (!a.library.problem.is_empty() || !a.library.notice.is_empty()) && a.route is .Title { .. } | .Torrents { .. } {
         el("div", "pointer-events-none fixed inset-x-3 z-20 mx-auto flex max-w-md items-center justify-center gap-2 rounded-xl bg-raised p-4 text-action shadow-xl", [
-            set("role", "status"), style("bottom", "max(2rem, env(safe-area-inset-bottom))"),
-        ], [svg(web.icon.CHECK_16, "size-4"), txt(a.library.notice)])
+            style("bottom", "max(2rem, env(safe-area-inset-bottom))"),
+        ], [if !a.library.notice.is_empty() { svg(web.icon.CHECK_16, "size-4") } else { none() }, library_status(a.library)])
     } else { none() }
     [page.keyed(web.text.glue([a.route.place(), round])), bar.0, bar.1, modal, added]
 }

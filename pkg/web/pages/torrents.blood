@@ -225,7 +225,7 @@ pub fn results_view(a: App) -> web.dom.Node needs { Page } {
     let rows: Vec<web.dom.Node> = []
     for i in 0..releases.len() {
         let id = releases[i].id.text()
-        let looks = (if id == selected { 1u64 } else { 0 }) + (if id == a.torrents.copied { 2 } else { 0 }) + minute * 4
+        let looks = (if id == selected { 1u64 } else { 0 }) + (if id == a.torrents.copied { 2 } else { 0 }) + (if a.library.busy { 4 } else { 0 }) + minute * 8
         rows.push(part("li", id, .Result { i }, a.streams[Owner.Torrents.at()].turn, looks))
     }
     el("ol", RELEASE_LIST, [set("role", "list"), set("aria-label", "Results"), set("aria-busy", word(stale))], rows)
@@ -239,9 +239,7 @@ pub fn result_part(a: App, i: u64) -> web.dom.Node needs { Page } {
     let id = r.id.text()
     let selected = match a.selected() { .Some(s) => s.id == r.id, .None => false }
     let download = if web.release.is_video(r) {
-        press(ADD_RELEASE, .Library(.Open {
-            target: .Reference(id.clone()), release: r.name.clone(), file: .None,
-        }), [set("aria-haspopup", "dialog")], [svg(web.icon.PLUS_16, "size-4"), txt("Add to Library")])
+        add_movie_button(a.library, ADD_RELEASE, MovieAdd { target: .Reference(id.clone()) }, "")
     } else { none() }
     result_row(r, Row { href: web.route.watch(id, .None), listed: true, selected, copied: id == a.torrents.copied, tv: a.tv }, download)
 }

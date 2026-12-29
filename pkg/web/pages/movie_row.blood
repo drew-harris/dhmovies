@@ -194,9 +194,9 @@ fn movie_row(a: App, r: web.api.MediaRequest, ready: [web.api.MediaRequest], com
         if r.intent == "stream" && r.card is .Some(c) && c.kind == .Series {
             actions.push(link(href,button_class(.Secondary,.Medium),[],[txt("View season")]))
         } else if r.intent == "stream" {
-            actions.push(press(button_class(.Secondary, .Medium), .Library(.Open {
-                target: .Reference(r.id.clone()), release: movie_title(r), file: .Some(r.file),
-            }), [set("aria-haspopup", "dialog"), disabled(p.busy)], [txt("Add to Library")]))
+            actions.push(add_movie_button(p, button_class(.Secondary, .Medium), MovieAdd {
+                target: .Reference(r.id.clone()), file: .Some(r.file),
+            }, ""))
         }
         if !r.error.is_empty() || r.stage == "failed" || r.stage == "scanning" { actions.push(library_button(r, "Retry", .Retry, p.busy)) }
     }
