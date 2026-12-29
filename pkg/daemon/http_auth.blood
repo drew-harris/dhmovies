@@ -27,6 +27,12 @@ fn Connection.auth_failure(mut c: Connection, ctx: daemon.Ctx, r: Request, error
     c.auth_error(ctx, r, "503 Service Unavailable", "Account verification unavailable. Try again later.")?
 }
 
+fn Request.same_account_origin(r: Request, exposure: daemon.Exposure) -> bool {
+    let host = r.host() ?? return false
+    let scheme = if exposure.secure(.Some(host.clone())) { "https" } else { "http" }
+    !host.is_empty() && r.from.origin == .Some("$scheme://$host")
+}
+
 /// Every browser request passes here, including loopback and media requests.
 fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bool needs { Serving } fails { Gone } {
     let post = r.method == .Post
@@ -52,12 +58,8 @@ fn Connection.account_gate(mut c: Connection, ctx: daemon.Ctx, r: Request) -> bo
     }
     // In addition to the JSON-only parser and Fetch Metadata checks, require
     // the exact browser origin, including scheme and port, on every mutation.
-    if post {
-        let host = r.host() ?? ""
-        let scheme = if ctx.devices.addressing().exposure.secure(r.host()) { "https" } else { "http" }
-        if host.is_empty() || r.from.origin != .Some("$scheme://$host") {
-            return c.auth_error(ctx, r, "403 Forbidden", "Same-origin request required.")?
-        }
+    if post && !r.same_account_origin(ctx.devices.addressing().exposure) {
+        return c.auth_error(ctx, r, "403 Forbidden", "Same-origin request required.")?
     }
     if path == "/api/pair" || path.starts_with("/api/devices") {
         return c.empty(ctx, "410 Gone", "", false)?

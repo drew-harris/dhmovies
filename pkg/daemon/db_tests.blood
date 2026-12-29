@@ -23,22 +23,26 @@ test "damaged state is reported and never reset" {
     }
 }
 
-test "migrating backs up the old database first" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } {
-        let dir = std.r#test.TempDir.with_prefix("db")?
+test "the latest migration preserves data and leaves an upgradeable backup" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("upgrade")?
         defer dir.close()?
         let path = "${dir.path()}/state.db"
-        let _ = Db.connect(path)?
-        let _ = run(path, "INSERT INTO tombstones (id, removed_at) VALUES ('a', 100)")?
         let steps = migrations()
-        let shipped = steps.len()
-        steps.push("ALTER TABLE jobs ADD COLUMN note TEXT;")
+        let current = steps.len()
+        steps.truncate(current - 1)
         let _ = connect_with(path, steps)?
-        assert run(path, "PRAGMA user_version")? == shipped.to_i64() + 1
-        let backup = "${dir.path()}/state.v$shipped.bak"
-        assert run(backup, "SELECT count(*) FROM tombstones")? == 1
-        assert run(backup, "PRAGMA user_version")? == shipped.to_i64()
-        assert run(backup, "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%note TEXT%'")? == 0
+        let _ = run(path, "INSERT INTO tombstones (id, removed_at) VALUES ('a', 100)")?
+        let _ = Db.connect(path)?
+        assert run(path, "PRAGMA user_version")? == current.to_i64()
+        assert run(path, "SELECT removed_at FROM tombstones WHERE id='a'")? == 100
+        let backup = backup_path(path, current - 1)
+        assert run(backup, "PRAGMA user_version")? == current.to_i64() - 1
+        let restored = "${dir.path()}/restored.db"
+        let _ = std.sys.Fs.copy_file_with(backup, restored, std.sys.CopyOptions {})?
+        let _ = Db.connect(restored)?
+        assert run(restored, "PRAGMA user_version")? == current.to_i64()
+        assert run(restored, "SELECT removed_at FROM tombstones WHERE id='a'")? == 100
     }
 }
 

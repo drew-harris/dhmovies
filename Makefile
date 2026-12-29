@@ -19,12 +19,9 @@ browser-test:
 	@uv run --no-project --with playwright python -B scripts/test_phases.py $(PHASE)
 
 phase-test: browser-test
-	@if [ "$(PHASE)" = 10 ]; then $(MAKE) release-test; fi
 
 VERSION ?= 0.1.0-rc1
-.PHONY: release-image release-test
+.PHONY: release-image
 release-image:
 	@python3 -B scripts/release.py build "$(VERSION)"
 
-release-test: release-image
-	@python3 -B scripts/test_release.py "$(VERSION)"

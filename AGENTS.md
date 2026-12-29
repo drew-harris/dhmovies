@@ -44,6 +44,6 @@ user provisioning and administration.
 ## Deployment and library
 
 Production targets [single-node Docker Swarm on Appbox](docs/appbox.md) with
-Movies, Jellyfin and Caddy. Compose is for development, the local release
-rehearsal and the one-time Jellyfin bootstrap. Keep downloads and libraries
+Movies, Jellyfin and Caddy. Compose is for development, standalone installations
+and the one-time Jellyfin bootstrap. Keep downloads and libraries
 on the same filesystem under one parent mount so hardlinks work.

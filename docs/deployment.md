@@ -4,22 +4,15 @@ For the live VPS, follow the [single-node Swarm plan](appbox.md).
 The Compose commands below manage a separate installation with a different
 SQLite volume. Never run Compose `up` or `restore` against the Swarm site.
 
-The release rehearsal runs on loopback. It creates temporary credentials,
-two test hostnames, a short-lived TLS certificate and a private Docker volume.
-It doesn't publish images, install a system CA, or change the development
-stack. Use Docker Compose 2.24+ or newer, OpenSSL 3, Python 3.10+, Make and
+Use Docker Compose 2.24 or newer, Python 3.10+, Make and
 the development prerequisites. Run commands from the checkout as the
 non-root account that will own the installation.
 
-```sh
-make release-test VERSION=0.1.0-rc1
-```
-
-The full matrix is `make dev` then `make phase-test PHASE=10` with Chrome
-and `uv` installed. The first stack uses generated media and a private
-tracker. The second uses the versioned, optimized image behind Caddy and
-tests a migration from schema 18 to 19, a deliberately conflicting schema,
-and recovery. The final TV check requires an actual client; follow
+`make test` covers the latest schema upgrade, backup recovery and rollback.
+`make jellyfin-test` checks permissions against a disposable Jellyfin server.
+Verify [HTTPS authorization](appbox.md#https-authorization-checks), log redaction,
+disk alerts and snapshot restoration separately on an isolated installation.
+The final TV check requires an actual client; follow
 [Jellyfin imports](auth-testing.md#jellyfin-imports) on the intended network.
 
 ## Initialize a separate installation
@@ -52,7 +45,7 @@ renewal and recreate the proxy after renewal. Review `release.env`:
 
 - `MOVIES_HOST`, `TV_HOST`, and `HTTPS_PORT` match the origins written to
   `data/config/config.yaml`. Update both together when changing hosts.
-- `HTTPS_BIND` defaults to `127.0.0.1`. Leave it there for rehearsal.
+- `HTTPS_BIND` defaults to `127.0.0.1`. Leave it there for local checks.
   Administrators use the same HTTPS sites as members. Movies and Jellyfin
   enforce their own roles. Check [authorization](appbox.md#https-authorization-checks)
   with anonymous, member and administrator requests.
@@ -81,8 +74,7 @@ Before exposing any address, review the firewall, DNS, certificates,
 Jellyfin's remote-access setting and proxy trust, tracker requirements and
 the host's disk and CPU budget. Jellyfin's wizard starts with remote access
 off. Its own authentication and permissions remain essential on its public
-API. Keep setup and engine endpoints private. The release rehearsal
-does not establish that any particular seedbox or TV supports this setup.
+API. Keep setup and engine endpoints private.
 
 ## Monitor and back up
 

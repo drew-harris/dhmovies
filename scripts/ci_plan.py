@@ -47,7 +47,7 @@ def suites(event, tree, parents, base, repo):
             print("::warning::Unable to verify PR checks. Running all suites.")
         else:
             if run:
-                print(f"Reusing PR run {run} for tree {tree}. Building and testing the release.")
+                print(f"Reusing PR run {run} for tree {tree}. Building the release image.")
                 return ["release"]
     return FULL
 

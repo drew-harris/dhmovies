@@ -23,7 +23,7 @@ class Selection(unittest.TestCase):
     def api(self):
         return patch("ci_plan.github", side_effect=[{"workflow_runs": [self.pr]}, {"jobs": [self.job]}])
 
-    def test_matching_pr_still_rehearses_the_release(self):
+    def test_matching_pr_still_builds_the_release(self):
         with self.api() as api:
             self.assertEqual(self.push(), ["release"])
             self.assertIn("head_sha=tip", api.call_args_list[0].args[0])

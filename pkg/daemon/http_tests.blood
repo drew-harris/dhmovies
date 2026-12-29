@@ -134,6 +134,15 @@ test "a request a local proxy forwards comes from the network and never from thi
     assert proxied(phone, "tv.example.com", .Some("6.6.6.6")) == phone
 }
 
+test "account writes require the configured HTTPS origin including its port" {
+    let exposure = daemon.Exposure { public_address: daemon.PublicAddress.parse("https://movies.example:8443") }
+    let head = "POST /api/admin/users HTTP/1.1\r\nHost: movies.example:8443\r\nContent-Type: application/json\r\n"
+    for origin in ["https://movies.example:8443", "http://movies.example:8443", "https://movies.example", "https://elsewhere.example:8443", ""] {
+        let header = if origin.is_empty() { "" } else { "Origin: $origin\r\n" }
+        assert request_of("$head$header\r\n") is .Some(r) && r.same_account_origin(exposure) == (origin == "https://movies.example:8443")
+    }
+}
+
 fn swarm_peer(p: Peer, headers: str, proxy: Option<str>) -> Peer {
     let r = request_of("POST /engine HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n$headers\r\n") ?? return .Loopback
     p.of_request(r, addressing(.None, true, .None), proxy)

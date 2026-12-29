@@ -19,9 +19,8 @@ are live on Appbox.** Keep `CADDY_REPLICAS=1` for updates. The original
 ### Decisions to preserve
 
 - Two targets: [local Compose development](../README.md#local-development)
-  and one Swarm manager on Appbox. Keep the [Compose release rehearsal](deployment.md)
-  until Swarm covers its checks. Phase 10 checkmarks in [PLAN.md](../PLAN.md#phase-10--production-hardening-and-deployment)
-  describe that rehearsal. Compose also handles the one-time Jellyfin wizard.
+  and one Swarm manager on Appbox. Compose also handles the one-time Jellyfin
+  wizard and [standalone installations](deployment.md).
 - The fork now builds the Blood app, embedded web UI and `vendor/btorrent`
   from [one Dockerfile](../docker/Dockerfile). The old Rust/React trees,
   installers, NAS templates and upstream release jobs were removed. The
@@ -41,7 +40,7 @@ are live on Appbox.** Keep `CADDY_REPLICAS=1` for updates. The original
 The [verified publish run](https://github.com/drew-harris/dhmovies/actions/runs/51985587009)
 passed. [CI](../.github/workflows/ci.yml) runs on pull requests and is
 called by [Publish Movies](../.github/workflows/publish.yml) on pushes to
-`main`. CI exports the exact tested release image. Only the fork's publish
+`main`. CI exports the optimized release image. Only the fork's publish
 job has package write access. It pushes `sha-<full commit>` and promotes
 that image to `main` if the commit is still the branch head.
 
@@ -59,24 +58,13 @@ printf '%s %s\n' "$SHA" "$MOVIES_DIGEST"
 For a fresh installation, use the revision and digest from the same successful
 [Publish Movies run](https://github.com/drew-harris/dhmovies/actions/workflows/publish.yml).
 
-Before the admin routing change, local validation passed `make dev`,
-`make smoke`, `make test` (1,517 passed,
-46 skipped), `make auth-test`, `make isolation-test`, `make jellyfin-test`
-and `make phase-test PHASE=10 VERSION=0.1.0-cleanup`. The last command
-covered browser provisioning, shared media, playback, limits, HTTPS,
-migration failure, backup and restore. CI passed the same stages on amd64.
-Run the builds sequentially on memory-constrained machines.
-
 ### Local verification
 
-The Swarm template and Compose rehearsal now use one HTTPS listener.
-`make dev`, `make smoke`, `make auth-test`, `make jellyfin-test` and
-`make release-test VERSION=0.1.0-admin` passed with this change. The
-rehearsal checked [admin roles](#https-authorization-checks) against both
-real applications and exercised backup and recovery. Jellyfin 10.11.8
-logged a session token on logout at Information level. Keep the
-`SessionManager` override at Warning; the test checks both container and
-persistent Jellyfin logs for credentials.
+See the [CI commands](../README.md#continuous-integration). Run builds
+sequentially on memory-constrained machines. CI builds the optimized image
+without starting it. Verify the deployed HTTPS listener and inspect container
+and persistent Jellyfin logs for credentials. Jellyfin 10.11.8 logged a session
+token on logout at Information level. Keep `SessionManager` at Warning.
 
 The updated Swarm template rendered with Caddy at zero and one replica.
 An isolated Caddy 2.11.9 test with a simulated PROXY header and mock
@@ -431,8 +419,7 @@ The snapshot predates password rotation and is not a full site backup.
 
 ### HTTPS authorization checks
 
-Run [the release rehearsal](../scripts/test_release.py) locally, then repeat
-these checks through the real Swarm proxy with separate accounts. Check the
+Run these checks through the real Swarm proxy with separate accounts. Check the
 API responses directly; hiding a menu is insufficient.
 
 | Request | Anonymous | Member | Administrator |

@@ -63,6 +63,7 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         assert c.status()?.name == "Drewh Movies (test)"
         let admin = c.login("drew", password)?
         assert admin.user.policy.admin
+        let _ = c.send("GET", "/Auth/Keys", "", .Some(admin.token.clone()))?
         c.logout(admin)?
         let pass = random_hex()?
         let a = c.create_user("alice", pass)?
@@ -77,6 +78,7 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         let library = libraries[0].id.clone()
         c.restrict_libraries(a.id, [library.clone()])?
         let alice = c.login("alice", pass)?
+        assert (try c.send("GET", "/Auth/Keys", "", .Some(alice.token.clone()))) is .Err(e) && e.message == "Jellyfin returned HTTP 403"
         let bob = c.login("bob", pass)?
         assert c.views(alice)?.any({ v => v.name == name })
         assert !c.views(bob)?.any({ v => v.name == name })
@@ -126,6 +128,7 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         assert c.media_item(a.id,tv.id,"${base}2.mp4",.Some(two),"")?.is_some()
         let changed = random_hex()?
         c.change_password(alice, pass, changed)?
+        assert (try c.login("alice", pass)) is .Err(e) && e.message == "Jellyfin returned HTTP 401"
         let again = c.login("alice", changed)?
         c.revoke_sessions(a.id)?
         let revoked: Result<Vec<Item>, core.Error> = try c.views(again)

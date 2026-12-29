@@ -7,5 +7,9 @@ test "only enabled and linked accounts with a recognized role can enter" {
     assert user.allowed(true) && !user.admin() && !user.allowed(false)
     user.role = "other"
     assert !user.allowed(true)
+}
+
+test "HTTPS session cookies are private, strict and expire after one day" {
+    assert cookie("token", true) == "Set-Cookie: drewh_session=token; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict; Secure\r\n"
     assert cookie("", true).contains("Max-Age=0; HttpOnly; SameSite=Strict; Secure")
 }

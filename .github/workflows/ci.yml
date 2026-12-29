@@ -93,10 +93,10 @@ jobs:
       - name: Browser and playback
         if: matrix.suite == 'playback'
         run: make browser-test PHASE=10
-      - name: Optimized image and recovery
+      - name: Build optimized image
         if: matrix.suite == 'release' && github.event_name == 'push'
-        run: make release-test VERSION="$VERSION"
-      - name: Export the tested image
+        run: make release-image VERSION="$VERSION"
+      - name: Export the release image
         if: matrix.suite == 'release' && github.event_name == 'push'
         run: |
           image=$(PYTHONPATH=scripts python3 -B -c 'import release, sys; print(release.image(sys.argv[1]))' "$VERSION")

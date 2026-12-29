@@ -121,24 +121,23 @@ and files held for library imports can exceed this eviction target. The
 `plays.max` setting (default 20GiB) applies unless `DREWH_CACHE_BYTES`
 overrides it. See [resource limits](docs/auth-testing.md#resource-limits).
 
-## Local release rehearsal
+## Local release image
 
-See [Deploy and recover Drewh Movies](docs/deployment.md). Run `make phase-test
-PHASE=10` for the cumulative media and browser tests followed by the optimized
-release rehearsal. `make release-test` runs just the HTTPS and recovery checks.
-Both use disposable stacks. The release build creates a versioned local image.
+Run `make release-image VERSION=0.1.0-rc1` to build a versioned local image.
+See [Deploy and recover Drewh Movies](docs/deployment.md). `make phase-test
+PHASE=10` runs the cumulative media and browser tests on a disposable stack.
 
 ## Continuous integration
 
 [CI](.github/workflows/ci.yml) checks the Swarm template on PRs and pushes to
 `main`. PRs run packages and playback in parallel. Only pushes to `main` build
-and test the release image. The final `test` check requires every selected job.
+the release image. The final `test` check requires every selected job.
 
 | Job | Commands |
 | --- | --- |
 | Packages | `make test`, `make jellyfin-test` |
 | Playback | `make dev`, `make smoke`, `make down`, `make auth-test`, `make isolation-test`, `make browser-test PHASE=10` |
-| Release | `make release-test` |
+| Release | `make release-image` |
 
 Each job caches its Blood compiler stores by architecture, suite, toolchain
 inputs and source tree. Changes can reuse compiled objects from a previous
@@ -150,7 +149,7 @@ New commits and closing a PR cancel unfinished PR work. For a merge commit
 on `main`, CI can reuse the package and playback results of a successful
 same-repository PR run on the second parent that verified the identical Git
 tree. Direct pushes, missing results and lookup failures run all three jobs.
-Publishing waits for every selected job and uses the image tested on that push.
+Publishing waits for every selected job and uses the image built on that push.
 
 ## Appbox
 
