@@ -163,7 +163,8 @@ def integration(image):
             run("docker", "run", "--rm", "--network", "container:" + server,
                 "-v", f"{tv}:/tv",
                 "-v", f"{folder}:/test:ro", "-e", "DREWH_TEST_SECRETS=/test",
-                 *TEST_OPTIONS, image, "blood", "test", "pkg/jellyfin", "--timeout", "90")
+                *TEST_OPTIONS, image, "blood", "test", "pkg/jellyfin", "-k", "disposable Jellyfin",
+                "--timeout", "90")
             key = (Path(folder) / "secrets/jellyfin-key").read_text().strip()
             if ([u["Name"] for u in api.request("/Users", token=key)] != ["drew"]
                     or api.request("/Library/VirtualFolders", token=key)):
@@ -218,8 +219,9 @@ def main(command):
     elif command in ("test", "jellyfin-test"):
         entry = test_command(sys.argv[2:]) if command == "test" else None
         bootstrap()
-        run(sys.executable, "-B", "scripts/test_jellyfin.py")
-        run(sys.executable, "-B", "scripts/test_subtitles.py")
+        if command == "test" and not sys.argv[2:]:
+            run(sys.executable, "-B", "scripts/test_jellyfin.py")
+            run(sys.executable, "-B", "scripts/test_subtitles.py")
         image = PROJECT + "-tests"
         run("docker", "build", "-f", "docker/Dockerfile", "--target", "build",
             "--build-arg", f"CACHE_SCOPE={PROJECT}", "-t", image, ".")

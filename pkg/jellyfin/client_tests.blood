@@ -44,6 +44,14 @@ test "only a single source matching the removed movie is eligible for deletion" 
     assert !movie.matches("one",path)
 }
 
+// Jellyfin can list an episode by path before the scan fills in its numbering.
+fn episode_ready(c: Client, user: str, library: str, path: str, episode: core.Episode) -> bool needs { Network } fails { core.Error } {
+    match move (try c.media_item(user,library,path,.Some(episode),"")) {
+        .Ok(item) => item.is_some(),
+        .Err(e) => { if e.code != .JobConflict { fail move e }; false },
+    }
+}
+
 test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
     provide { std.sys.Host } {
         let folder = std.sys.Env.var("DREWH_TEST_SECRETS") ?? return
@@ -103,12 +111,12 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         let two = core.Episode { season: 1, episode: 2 }
         c.refresh()?
         let end = std.sys.Clock.now()+45_000_000_000
-        while c.media_item(a.id,tv.id,"${base}1.mp4",.Some(one),"")?.is_none() ||
-              c.media_item(a.id,tv.id,"${base}2.mp4",.Some(two),"")?.is_none() {
+        while !episode_ready(c,a.id,tv.id,"${base}1.mp4",one)? ||
+              !episode_ready(c,a.id,tv.id,"${base}2.mp4",two)? {
             assert std.sys.Clock.now() < end
             std.sys.Clock.sleep(std.time.millis(500))
         }
-        assert (try c.media_item(a.id,tv.id,"${base}1.mp4",.Some(two),"")) is .Err(_)
+        assert (try c.media_item(a.id,tv.id,"${base}1.mp4",.Some(two),"")) is .Err(e) && e.code == .JobConflict
         std.sys.Fs.remove("${base}1.mp4")?
         c.refresh()?
         while c.media_item(a.id,tv.id,"${base}1.mp4",.Some(one),"")?.is_some() {

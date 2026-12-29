@@ -691,21 +691,29 @@ fn check_sharing(upload: u64) needs { Running, std.sys.Env } fails { std.sys.IoE
             let peer: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.localhost((core.text.parse_u32(core.text.trim(port)) ?? 0).to_u16())]
             started("$root/other", peer, { mut other =>
                 other.does(.Add(f.order("$root/dl", [true, true])))
-                let end = std.sys.Clock.now() + (if upload == 0 { 2 } else { 15 }) * SECOND
+                let end = std.sys.Clock.now() + (if upload == 0 { 2 * SECOND } else { PATIENCE })
                 let met = false
+                let received = false
+                let sent = false
                 while std.sys.Clock.now() < end {
                     let _ = k.idle(SECOND / 20)
                     let _ = other.idle(SECOND / 20)
-                    if (try other.status(f.id)) is .Ok(s) && s.seeds == 1 { met = true }
-                    if upload > 0 && other.has(f.id) > 0 { break }
+                    if upload == 0 {
+                        if (try other.status(f.id)) is .Ok(s) && s.seeds == 1 { met = true }
+                    } else {
+                        // The peers report progress independently. has() also returns MAX on error.
+                        if (try other.verified_bytes(f.id)) is .Ok(v) && v.0 > 0 { received = true }
+                        if (try k.status(f.id)) is .Ok(s) && s.total_payload_upload > 0 { sent = true }
+                        if received && sent { break }
+                    }
                 }
                 if upload == 0 {
                     expect(met)
                     expect(other.has(f.id) == 0)
                     expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload == 0)
                 } else {
-                    expect(other.has(f.id) > 0)
-                    expect((try k.status(f.id)) is .Ok(s) && s.total_payload_upload > 0)
+                    if !received || !sent { daemon.log.say("upload timed out: sent=$sent received=$received") }
+                    expect(received && sent)
                 }
             })
         }, upload)

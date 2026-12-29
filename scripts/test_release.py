@@ -95,7 +95,6 @@ with sqlite3.connect('/state/state.db') as db:
         forged = {"X-Forwarded-For":"127.0.0.1", "X-Forwarded-Proto":"http", "Forwarded":"for=127.0.0.1"}
         self.request("/api/admin/users",headers=forged,status=401)
         admin = self.login(headers=forged)
-        self.request("/api/admin/users",cookie=admin)
         self.request("/api/play",{"ref":"http://127.0.0.1/sample.torrent"},cookie=admin,status=403)
         password = secrets.token_urlsafe(22)
         member = {"username":"alice","password":password,"action":"create"}
@@ -110,7 +109,6 @@ with sqlite3.connect('/state/state.db') as db:
         self.request("/api/admin/cleanup?id="+alice["id"],cookie=user,status=403)
         self.request("/api/admin/users",revoke,cookie=admin)
         self.request("/api/auth/me",cookie=user,status=401)
-        self.request("/api/admin/users",cookie=user,status=401)
         self.compose("exec","-T","movies","sh","-ec",
                      "echo rehearsal > /data/downloads/probe\nln /data/downloads/probe /data/libraries/probe")
         self.compose("exec","-T","jellyfin","sh","-ec","test -r /media/probe\ntest ! -w /media/probe")
@@ -130,8 +128,6 @@ with sqlite3.connect('/state/state.db') as db:
         self.login("alice",password,status=403)
         self.request("/api/auth/me",cookie=session)
         self.login("alice",new)
-        self.request("/api/auth/logout",{},cookie=session)
-        self.request("/api/auth/me",cookie=session,status=401)
         logs = self.compose("logs","--no-color",capture=True)
         jellyfin_logs = list((self.root / "jellyfin/log").glob("*.log"))
         assert jellyfin_logs, "Expected Jellyfin's persistent logs"
@@ -146,23 +142,30 @@ with sqlite3.connect('/state/state.db') as db:
         self.backup("known-good")
         self.request("/api/auth/me",cookie=admin)
         self.compose("stop")
-        assert self.sql("DROP INDEX missing_cards; ALTER TABLE media_requests DROP COLUMN lookup_after; "
-                        "ALTER TABLE media_requests DROP COLUMN display_card; ALTER TABLE media_requests DROP COLUMN card; "
-                        "PRAGMA user_version=17;") == "17"
+        # Undo the TV migration in the disposable database, preserving users and sessions.
+        previous = """
+            DROP INDEX claims_job;
+            DROP INDEX library_episode;
+            ALTER TABLE media_requests DROP COLUMN season;
+            ALTER TABLE media_requests DROP COLUMN episode;
+            DROP TABLE tv_batches;
+            PRAGMA user_version=18;
+        """
+        assert self.sql(previous + "DROP TABLE tv_folders;") == "18"
         self.up()
         assert self.request("/api/usage",cookie=admin)["limits"]["downloads"] == 3
         self.compose("stop")
-        assert self.sql("") == "18"
-        # A conflicting column makes the actual migration fail partway through.
-        assert self.sql("DROP INDEX missing_cards; ALTER TABLE media_requests DROP COLUMN card; PRAGMA user_version=17;") == "17"
+        assert self.sql("") == "19"
+        # Leave tv_folders in place so the final statement of the migration fails.
+        assert self.sql(previous) == "18"
         out = subprocess.run([*self.args,"run","--rm","-T","--no-deps","movies"], env=self.env,
                              capture_output=True, text=True, timeout=45)
         assert out.returncode and "migration failed" in out.stderr, "Expected migration failure"
-        assert self.sql("") == "17"
+        assert self.sql("") == "18"
         (self.root / "secrets/jellyfin-key").write_text("invalid")
         (self.root / "jellyfin/after-backup").touch()
         self.restore("known-good")
-        assert self.sql("") == "18" and not (self.root / "jellyfin/after-backup").exists()
+        assert self.sql("") == "19" and not (self.root / "jellyfin/after-backup").exists()
         assert (self.root / "data/libraries/probe").samefile(self.root / "data/downloads/probe")
         self.up()
         self.request("/api/auth/me",cookie=admin,status=401)

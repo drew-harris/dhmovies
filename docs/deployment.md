@@ -18,7 +18,7 @@ make release-test VERSION=0.1.0-rc1
 The full matrix is `make dev` then `make phase-test PHASE=10` with Chrome
 and `uv` installed. The first stack uses generated media and a private
 tracker. The second uses the versioned, optimized image behind Caddy and
-tests a migration from schema 17 to 18, a deliberately conflicting schema,
+tests a migration from schema 18 to 19, a deliberately conflicting schema,
 and recovery. The final TV check requires an actual client; follow
 [Jellyfin imports](auth-testing.md#jellyfin-imports) on the intended network.
 
