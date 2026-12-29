@@ -140,7 +140,7 @@ fn App.library_act(mut a: App, key: str, action: LibraryAction, ev: web.js.Val) 
     w.text("id", row.id)
     match action {
         .Retry => path = "/api/requests/retry",
-        .Remove => if row.intent != "stream" && !confirmed("Remove this copy from your Library and Jellyfin?\n\n${movie_description(row)}\n\nOther people’s copies will stay in their libraries.") { return },
+        .Remove => if row.intent != "stream" && !confirmed("Remove this copy from your Library and Jellyfin?\n\n${movie_description(row)}") { return },
         .Replace => {
             let select = ev.get("currentTarget").call("closest", [web.js.text("li")]).call("querySelector", [web.js.text("select")])
             let choice = select.get("value").to_text()
