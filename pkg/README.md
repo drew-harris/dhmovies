@@ -1,4 +1,4 @@
-# Drewh Movies in Blood
+# movies.drewh.net in Blood
 
 Run commands from the repository root. `make dev` builds the application
 and its embedded web UI in Docker. `make test` runs `pkg/check.sh` and the

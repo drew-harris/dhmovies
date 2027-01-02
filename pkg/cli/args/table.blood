@@ -76,7 +76,7 @@ const TABLE: str = r#"+search|Search the enabled sources
   +add|Show a code and a QR code that let one more phone or TV in for 10 minutes
   +remove|Lock a device out at once
     <id> ID required|A device ID from torrential devices
-+admin|Manage Drewh Movies administrators
++admin|Manage movies.drewh.net administrators
   +bootstrap|Link the first administrator to an existing Jellyfin account
     <username> USERNAME required|An enabled Jellyfin administrator
 +jellyfin|Inspect the Jellyfin server configured on this machine

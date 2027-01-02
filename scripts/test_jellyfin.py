@@ -29,10 +29,10 @@ class FakeJellyfin(Jellyfin):
             raise AssertionError("expected a temporary admin session")
         if path == "/Auth/Keys":
             return {"Items": self.keys}
-        if path == "/Auth/Keys?app=Drewh+Movies+test":
+        if path == "/Auth/Keys?app=movies.drewh.net+test":
             if self.refuse_creation:
                 raise SystemExit("creation failed")
-            self.keys.append({"AppName": "Drewh Movies test", "AccessToken": "integration"})
+            self.keys.append({"AppName": "movies.drewh.net test", "AccessToken": "integration"})
         elif path == "/Sessions/Logout":
             self.logouts += 1
         else:

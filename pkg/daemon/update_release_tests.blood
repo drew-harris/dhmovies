@@ -22,7 +22,7 @@ test "torrential in the container image leaves updates to the image" {
         // The engine never looks for releases.
         assert Releases.from_env(env).is_none()
         let refused: Result<Releases, core.Error> = try { Releases.required(env)? }
-        assert refused is .Err(e) && e == core.Error.new(.Usage, "Drewh Movies does not install upstream releases")
+        assert refused is .Err(e) && e == core.Error.new(.Usage, "movies.drewh.net does not install upstream releases")
             .hinted("rebuild from the fork to update")
     }
 }

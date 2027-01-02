@@ -60,7 +60,7 @@ ARG SERVICE_GID=1000
 USER 0
 RUN mkdir -p /data/state && chown "${SERVICE_UID}:${SERVICE_GID}" /data/state
 COPY --from=optimized /usr/local/bin/torrential /usr/local/bin/
-LABEL org.opencontainers.image.title="Drewh Movies" \
+LABEL org.opencontainers.image.title="movies.drewh.net" \
       org.opencontainers.image.source="https://github.com/drew-harris/dhmovies" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.version="${VERSION}"

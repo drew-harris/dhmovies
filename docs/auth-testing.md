@@ -1,4 +1,4 @@
-# Test Drewh Movies sign-in
+# Test movies.drewh.net sign-in
 
 Run commands from the workspace root with Docker running. Keep this stack on
 loopback. Use a fresh workspace for destructive tests. **`make reset CONFIRM=1`
@@ -12,7 +12,7 @@ make status
 cat .dev/jellyfin-admin-password
 ```
 
-Use the **Drewh Movies** URL printed by `make status`. The separate Jellyfin
+Use the local URL labeled `movies.drewh.net` in `make status`. The separate Jellyfin
 URL is for managing the media server. Use the printed hostnames consistently,
 since browser cookies follow hostnames. The file contains only the initial
 password. If you have changed it, use your current Jellyfin password.
@@ -108,7 +108,7 @@ Bob in and checks the downloads page, saved titles and local storage.
 
 Sign in as `drew` and open **Account → Members → Create member**. Enter a
 username and a short, nonempty initial password. The member can use the same
-credentials in Jellyfin and Drewh Movies. Expand a member's row to manage
+credentials in Jellyfin and movies.drewh.net. Expand a member's row to manage
 their account. Only administrators see **Members** and **Server**.
 
 If Movies names an account with access to all folders, open the Jellyfin

@@ -28,7 +28,7 @@ TEST_GROUPS = [
     ["core", "web", "search", "torrents", "host", "tui", "fetch", "jellyfin", "auth", "library"],
 ]
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", "compose.yaml"]
-SERVICES = {"movies": ("Drewh Movies", 47919), "jellyfin": ("Jellyfin", 8096),
+SERVICES = {"movies": ("movies.drewh.net", 47919), "jellyfin": ("Jellyfin", 8096),
             "prowlarr": ("Prowlarr", 9696)}
 
 
@@ -70,12 +70,12 @@ def url(service):
 
 def status():
     running = compose("--profile", "prowlarr", "ps", "--services", "--status", "running", capture=True).splitlines()
-    print(f"\nDrewh Movies • {PROJECT}\nStorage: {DATA}")
+    print(f"\nmovies.drewh.net • {PROJECT}\nStorage: {DATA}")
     if not running:
         print("Stopped. Run make dev to start.")
     for service, (label, _) in SERVICES.items():
         if service in running:
-            print(f"{label:14} {url(service)}")
+            print(f"{label:16} {url(service)}")
 
 
 def smoke():
@@ -85,7 +85,7 @@ def smoke():
         result = compose("exec", "-T", "movies", "torrential", "jellyfin", command, "--json", capture=True)
         if not isinstance(json.loads(result)[command], list):
             sys.exit(f"Unexpected Jellyfin {command} response")
-    for service, path, expected in (("movies", "/login", b"Drewh Movies"),
+    for service, path, expected in (("movies", "/login", b"movies.drewh.net"),
                                     ("jellyfin", "/health", b"Healthy")):
         host, port = address(service).rsplit(":", 1)
         if host != "127.0.0.1":

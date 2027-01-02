@@ -21,7 +21,7 @@ class Jellyfin:
             headers["X-Emby-Token"] = token
         if login:
             headers["Authorization"] = (
-                'MediaBrowser Client="Drewh Movies", Device="Setup", '
+                'MediaBrowser Client="movies.drewh.net", Device="Setup", '
                 f'DeviceId="{secrets.token_hex(16)}", Version="1"'
             )
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
@@ -64,7 +64,7 @@ class Jellyfin:
             raise SystemExit("Jellyfin refused login. Set DREWH_JELLYFIN_PASSWORD to drew's current password.")
         token = auth["AccessToken"]
         try:
-            name = f"Drewh Movies {project}"
+            name = f"movies.drewh.net {project}"
 
             def existing_key():
                 keys = self.request("/Auth/Keys", token=token)["Items"]
@@ -84,7 +84,7 @@ class Jellyfin:
         if not password:
             raise SystemExit("Empty Jellyfin administrator password")
         config = self.request("/Startup/Configuration")
-        config["ServerName"] = f"Drewh Movies ({project})"
+        config["ServerName"] = f"movies.drewh.net ({project})"
         self.request("/Startup/Configuration", config)
         self.request("/Startup/User")
         self.request("/Startup/User", {"Name": "drew", "Password": password})

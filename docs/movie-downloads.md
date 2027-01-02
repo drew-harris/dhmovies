@@ -116,7 +116,7 @@ Keep temporary streams separate with an Add to Library action.
 Open **Source** and choose **Match movie** or **Change match**. Enter the
 movie name, choose Search and select the intended poster and year. **Clear
 match** restores the original label. The selection only affects your view in
-Drewh Movies. The [match handler](../pkg/daemon/movie_cards.blood) stores it
+movies.drewh.net. The [match handler](../pkg/daemon/movie_cards.blood) stores it
 separately from the import title. It cannot rename files or change anyone
 else's library.
 

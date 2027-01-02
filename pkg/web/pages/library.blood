@@ -47,7 +47,7 @@ pub struct LibraryPage {
 }
 
 fn App.library_mounted(mut a: App) needs { Page } {
-    name_tab("Library · Drewh Movies")
+    name_tab("Library · movies.drewh.net")
     // Old bookmarked confirmation links still open the same dialog.
     if a.route is .Library { request: .Some(target), .. } {
         a.library.target = .Some(target.clone())

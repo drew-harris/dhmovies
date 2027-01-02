@@ -1,9 +1,9 @@
-# Drewh Movies implementation plan
+# movies.drewh.net implementation plan
 
-**Drewh Movies** is a multi-user fork of Torrential for a remote Linux seedbox.
+**movies.drewh.net** is a multi-user fork of Torrential for a remote Linux seedbox.
 Users can stream immediately or download a movie to a private Jellyfin library
 and watch it on a TV. Administrators manage accounts, downloads, and storage
-through Drewh Movies. This plan uses `torrential` for existing technical names.
+through movies.drewh.net. This plan uses `torrential` for existing technical names.
 
 ## Design decisions
 
@@ -50,8 +50,8 @@ until authentication and isolation have been verified.
 
 - [x] Set up the upstream Git remote.
 - [x] Document how to [incorporate upstream changes](docs/deployment.md#upstream-updates).
-- [x] Choose the product name: **Drewh Movies**.
-- [x] Apply initial Drewh Movies branding to the UI and documentation.
+- [x] Choose the product name: **movies.drewh.net**.
+- [x] Apply initial movies.drewh.net branding to the UI and documentation.
 - [x] Disable upstream automatic updates.
 - [x] Provide a fork-specific release image, setup and deployment commands.
       Keep the original installer documentation labeled as historical reference.
@@ -61,7 +61,7 @@ until authentication and isolation have been verified.
       `docker/Dockerfile`. Its `release` target builds the optimized image.
 - [x] Create a development Compose stack with persistent configuration, private
       networking, Jellyfin, and optional Prowlarr using existing Torznab support.
-- [x] Give Drewh Movies one parent mount for downloads and libraries. Separate bind
+- [x] Give movies.drewh.net one parent mount for downloads and libraries. Separate bind
       mounts can prevent hardlinks even on the same host filesystem.
 - [x] Disable SSDP discovery in the development stack and avoid host networking.
 - [x] Hide LAN casting controls when discovery has no TVs in seedbox mode.
@@ -99,7 +99,7 @@ Development layout within each workspace (see [README.md](README.md)):
     └── libraries/
 ```
 
-Mount `.dev/data` at `/data` in Drewh Movies and `.dev/data/libraries` at `/media:ro`
+Mount `.dev/data` at `/data` in movies.drewh.net and `.dev/data/libraries` at `/media:ro`
 in Jellyfin. Persist Jellyfin's writable configuration separately. Use a project
 volume for `/data/state` so SQLite runs on a local Linux filesystem.
 

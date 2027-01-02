@@ -31,7 +31,7 @@ pub struct AccountPage {
 fn administrator() -> bool needs { Page } { web.js.GLOBAL.get("drewhRole").to_text() == "admin" }
 
 fn App.account_mounted(mut a: App) needs { Page } {
-    name_tab("Account · Drewh Movies")
+    name_tab("Account · movies.drewh.net")
     let _ = a.ask("/api/auth/sessions", .Account(.Sessions))
     if administrator() { a.members_ask() } else { a.usage_ask() }
 }
@@ -83,7 +83,7 @@ fn App.account_action(mut a: App, m: AccountMsg, ev: web.js.Val) needs { Page } 
             w.text("current", form_text(form, "current"))
             w.text("next", next)
             let _ = form.call("reset", [])
-            a.account_post("/api/auth/password", move w, .Sessions, "Password changed. Other Drewh Movies sessions signed out.")
+            a.account_post("/api/auth/password", move w, .Sessions, "Password changed. Other movies.drewh.net sessions signed out.")
         }
         .Revoke(id) => {
             w.text("id", id)
@@ -226,7 +226,7 @@ fn account_status(p: AccountPage) -> web.dom.Node needs { Page } {
 
 fn login_view(a: App) -> web.dom.Node needs { Page } {
     box("main", "mx-auto flex min-h-dvh max-w-md flex-col gap-3 px-page pt-[min(8vh,--spacing(16))]", [
-        say("p", "text-base font-semibold tracking-tight text-ink", "Drewh Movies"),
+        say("p", "text-base font-semibold tracking-tight text-ink", "movies.drewh.net"),
         say("h1", "pt-6 text-lg font-medium text-ink", "Sign in"),
         say("p", "text-sm text-soft", "Use the same username and password here and in Jellyfin."),
         account_form("signin", .SignIn, [
@@ -298,7 +298,7 @@ fn security_view(p: AccountPage) -> web.dom.Node needs { Page } {
         say("p", "text-sm text-soft", "Sessions expire 24 hours after sign-in."),
         el("ul", "divide-y divide-white/8", [set("id", "sessions")], rows),
         account_heading("Change password"),
-        say("p", "text-sm text-soft", "This changes your Jellyfin password and signs out your other Drewh Movies sessions."),
+        say("p", "text-sm text-soft", "This changes your Jellyfin password and signs out your other movies.drewh.net sessions."),
         account_form("change", .Change, [
             account_input("Current password", "current", "current-password", true),
             account_input("New password", "next", "new-password", true),

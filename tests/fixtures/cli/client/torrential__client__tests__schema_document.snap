@@ -296,7 +296,7 @@ expression: "cli.schema.document(cli.args.program(), \"0.1.0\")"
     },
     {
       "name": "admin",
-      "about": "Manage Drewh Movies administrators",
+      "about": "Manage movies.drewh.net administrators",
       "arguments": [],
       "flags": [],
       "subcommands": [

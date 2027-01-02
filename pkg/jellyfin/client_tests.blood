@@ -60,7 +60,7 @@ test "disposable Jellyfin authenticates, restricts, refreshes and revokes" {
         let password = core.text.trim(std.sys.Fs.read_text("$folder/jellyfin-admin-password")?)
         let c = Client.open("http://127.0.0.1:$port/", key)?
         defer Client.close(move c)
-        assert c.status()?.name == "Drewh Movies (test)"
+        assert c.status()?.name == "movies.drewh.net (test)"
         let admin = c.login("drew", password)?
         assert admin.user.policy.admin
         let _ = c.send("GET", "/Auth/Keys", "", .Some(admin.token.clone()))?
