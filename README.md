@@ -1,4 +1,4 @@
-# Drewh Movies
+# movies.drewh.net
 
 A self-hosted fork of [Torrential](https://github.com/nexxeln/torrential) for a
 Linux seedbox. The development stack runs the existing player alongside Jellyfin.
@@ -10,7 +10,7 @@ Choose **Watch now** to stream in the browser, **Bookmark** to remember a
 title, or **Add to Library** to keep a movie. **Library** shows progress and
 any issues. When a movie says **Ready in Jellyfin**, open Jellyfin on your TV.
 **Watch on TV** shows the server address and sign-in instructions. Use your
-Drewh Movies credentials. Administrators manage shared jobs under
+movies.drewh.net credentials. Administrators manage shared jobs under
 **Account → Transfers**.
 
 ## Local development
@@ -25,8 +25,9 @@ make status
 ```
 
 `make dev` initializes `vendor/btorrent`, builds the current checkout, waits for
-Drewh Movies and Jellyfin to be healthy, and prints their local URLs.
-Open Drewh Movies and sign in with the linked Jellyfin account.
+movies.drewh.net and Jellyfin to be healthy, and prints their local URLs.
+Open the local URL labeled `movies.drewh.net` and sign in with the linked
+Jellyfin account.
 
 Local builds use Blood's unoptimized development profile. BuildKit keeps
 separate WebAssembly and native compiler caches for each workspace. The
@@ -124,7 +125,7 @@ overrides it. See [resource limits](docs/auth-testing.md#resource-limits).
 ## Local release image
 
 Run `make release-image VERSION=0.1.0-rc1` to build a versioned local image.
-See [Deploy and recover Drewh Movies](docs/deployment.md). `make phase-test
+See [Deploy and recover movies.drewh.net](docs/deployment.md). `make phase-test
 PHASE=10` runs the cumulative media and browser tests on a disposable stack.
 
 ## Continuous integration

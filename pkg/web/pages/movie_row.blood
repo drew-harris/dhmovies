@@ -55,7 +55,7 @@ fn movie_search(a: App, r: web.api.MediaRequest) -> web.dom.Node needs { Page } 
     }
     let name = match r.card { .Some(c) => c.name.clone(), .None => movie_title(r) }
     el("form", "flex flex-col gap-3", [on("submit", .Library(.Search))], [
-        say("p", "text-soft", "This changes how the movie appears for you in Drewh Movies. Files and Jellyfin stay the same."),
+        say("p", "text-soft", "This changes how the movie appears for you in movies.drewh.net. Files and Jellyfin stay the same."),
         div("flex min-w-0 flex-wrap items-center gap-2", [
             el("input", "min-w-0 flex-1 rounded-lg bg-paper px-3 py-2 text-ink inset-ring inset-ring-white/15", [
                 set("name", "movie"), set("type", "search"), set("aria-label", "Movie title"), set("required", ""), set("value", name), focused(true),

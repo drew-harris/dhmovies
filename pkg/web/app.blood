@@ -404,11 +404,11 @@ fn mounted(mut a: App) needs { Page } {
     }
     match a.route {
         .Home { .. } => { a.home_mounted(); a.setup_read() },
-        .Tv => { name_tab("Watch on TV · Drewh Movies"); a.setup_read() },
+        .Tv => { name_tab("Watch on TV · movies.drewh.net"); a.setup_read() },
         .Title { .. } => { a.title_mounted(); a.library_read() },
         .Torrents { .. } => a.torrents_mounted(),
         .Downloads => if administrator() { a.downloads_mounted() },
-        .Login => name_tab("Sign in · Drewh Movies"),
+        .Login => name_tab("Sign in · movies.drewh.net"),
         .Account => a.account_mounted(),
         .Library { .. } => a.library_mounted(),
         .Devices => a.devices_mounted(),

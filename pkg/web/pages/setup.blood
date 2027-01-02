@@ -44,9 +44,9 @@ fn App.setup_heard(mut a: App, m: SetupMsg, reply: web.api.Reply) needs { Page }
 
 fn welcome_view() -> web.dom.Node needs { Page } {
     el("section", "flex flex-col gap-3 rounded-2xl bg-raised p-4 text-sm text-soft", [set("id", "welcome")], [
-        say("h2", "text-lg font-medium text-ink", "Welcome to Drewh Movies"),
+        say("h2", "text-lg font-medium text-ink", "Welcome to movies.drewh.net"),
         say("p", "", "Search for a movie and choose Watch now to stream it here. Bookmark saves the title for later."),
-        say("p", "", "Want to watch on TV? Choose Add to Library for a movie or Add to Jellyfin for a TV season. Use your Drewh Movies username and password in Jellyfin."),
+        say("p", "", "Want to watch on TV? Choose Add to Library for a movie or Add to Jellyfin for a TV season. Use your movies.drewh.net username and password in Jellyfin."),
         div("flex flex-wrap gap-2", [
             press(button_class(.Primary, .Medium), .Setup(.Dismiss(false)), [], [txt("Start browsing")]),
             press(button_class(.Secondary, .Medium), .Setup(.Dismiss(true)), [], [txt("Set up my TV")]),
@@ -60,7 +60,7 @@ fn tv_view(a: App) -> web.dom.Node needs { Page } {
     let username = web.js.GLOBAL.get("drewhUsername").to_text()
     collection_page(a, .Tv, [
         say("h1", "text-2xl font-semibold text-ink", "Watch on TV"),
-        say("p", "text-soft", "Jellyfin is the TV app for your Drewh Movies library. You already have an account."),
+        say("p", "text-soft", "Jellyfin is the TV app for your movies.drewh.net library. You already have an account."),
         say("h2", "pt-6 font-medium text-ink", "1. Install the TV app"),
         say("p", "text-sm text-soft", "Search for Jellyfin in the app store on Android TV, Google TV, Fire TV or Roku. On Apple TV, search for Swiftfin."),
         el("a", "self-start text-sm text-action", [set("href", "https://jellyfin.org/downloads/clients/"), set("rel", "noreferrer")], [txt("Find an app for another device ↗")]),
@@ -79,7 +79,7 @@ fn tv_view(a: App) -> web.dom.Node needs { Page } {
         } else if a.setup.loaded { say("p", "text-sm text-soft", "Ask your administrator for the Jellyfin server address.") } else { none() },
         el("p", "text-sm text-action", [set("role", "status")], [txt(a.setup.status)]),
         say("h2", "pt-4 font-medium text-ink wrap-anywhere", "3. Sign in as $username"),
-        say("p", "text-sm text-soft", "Choose manual sign-in if prompted. Use your Drewh Movies password."),
+        say("p", "text-sm text-soft", "Choose manual sign-in if prompted. Use your movies.drewh.net password."),
         say("h2", "pt-6 font-medium text-ink", "4. Find your movies"),
         say("p", "text-sm text-soft", "Choose Add to Library on a movie or Add to Jellyfin beside a season. Open Jellyfin on your TV as soon as a movie or episode is ready. Watch now streams here without saving it."),
         div("flex flex-wrap gap-2 pt-4", [

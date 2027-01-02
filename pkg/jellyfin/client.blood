@@ -21,7 +21,7 @@ pub fn Client.open(url: str, key: str) -> Client needs { std.sys.TlsRoots } fail
     let roots = if parsed.scheme == "https" {
         fetch.system_roots() ?? fail core.Error.internal("cannot load TLS roots for Jellyfin")
     } else { tls.TrustStore.new() }
-    Client { base, key: secret, http: fetch.Client.new(fetch.Options { agent: "Drewh Movies", roots }) }
+    Client { base, key: secret, http: fetch.Client.new(fetch.Options { agent: "movies.drewh.net", roots }) }
 }
 
 pub fn Client.close(move c: Client) needs { std.sys.Net, std.sys.Poll } {
@@ -71,7 +71,7 @@ fn Client.send(c: Client, method: str, path: str, body: str, token: Option<core.
     } else {
         // Give every login its own session, including concurrent logins by one user.
         let device = random_hex()?
-        headers.push(fetch.Header { name: "authorization", value: "MediaBrowser Client=\"Drewh Movies\", Device=\"Server\", DeviceId=\"$device\", Version=\"1\"" })
+        headers.push(fetch.Header { name: "authorization", value: "MediaBrowser Client=\"movies.drewh.net\", Device=\"Server\", DeviceId=\"$device\", Version=\"1\"" })
     }
     if !body.is_empty() { headers.push(fetch.Header { name: "content-type", value: "application/json" }) }
     let request = fetch.Request { method: method.clone(), url: "${c.base}$path", headers, body: std.bytes.of_str(body), redirects: .Stop }

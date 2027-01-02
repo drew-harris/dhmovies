@@ -1,4 +1,4 @@
-# Deploy and recover Drewh Movies
+# Deploy and recover movies.drewh.net
 
 For the live VPS, follow the [single-node Swarm plan](appbox.md).
 The Compose commands below manage a separate installation with a different

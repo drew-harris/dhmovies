@@ -1,6 +1,6 @@
-# Drewh Movies
+# movies.drewh.net
 
-Drewh Movies is a fork of Torrential adding multi-user support and Jellyfin integration.
+movies.drewh.net is a fork of Torrential adding multi-user support and Jellyfin integration.
 See [PLAN.md](PLAN.md) for the roadmap and acceptance criteria.
 
 The application is written in Blood. Use `blood guide` to learn it.
@@ -34,7 +34,7 @@ See [README.md](README.md) for prerequisites and additional commands.
 
 ## Authentication
 
-Jellyfin verifies credentials. Drewh Movies links accounts by Jellyfin ID and
+Jellyfin verifies credentials. movies.drewh.net links accounts by Jellyfin ID and
 manages its own sessions. Device pairing is retired. `make dev` bootstraps
 `drew` as the initial administrator. See [the manual testing guide](docs/auth-testing.md).
 
